@@ -49,11 +49,12 @@ PR #2:
 ### Beyond Phase 2
 | Area | What's built | Reference |
 |---|---|---|
-| MCP server (P3.7) | Personal access tokens on `/account`, and `/api/mcp` with 13 tools: boards, shapes and bound arrows, edit/delete, Markdown, Mermaid, PlantUML, images, notes, and links. All scoped to the token owner's permissions, with live updates | [ADR 0034](decisions/0034-mcp-and-tokens.md) |
+| MCP server (P3.7) | Personal access tokens on `/account`, and `/api/mcp` with 14 tools (now including `add_explanation`): boards, shapes and bound arrows, edit/delete, Markdown, Mermaid, PlantUML, images, notes, and links. All scoped to the token owner's permissions, with live updates | [ADR 0034](decisions/0034-mcp-and-tokens.md) |
 | Helm chart (P4.6) | `deploy/helm/sabbora` with web, realtime, Kroki, optional bundled data stores, Ingress, NetworkPolicy, and auto-generated secrets. Images and chart are published to GHCR on every tag | [ADR 0035](decisions/0035-helm-chart.md) |
 | UI/UX (P1.18) | Design system, header and avatar menu, redesigned Share dialog, and board top bar with breadcrumb, save status, and Notes | [ADR 0036](decisions/0036-ui-design-system.md) |
 | Dark mode (P1.19) | Light / Dark / System from the avatar menu, synced with Excalidraw's built-in theme toggle | [ADR 0037](decisions/0037-dark-mode.md) |
 | Images in Markdown (P1.20) | Board images in Markdown blocks and notes, paste/drop uploads, and MCP `upload_image` returning Markdown | [ADR 0038](decisions/0038-images-in-markdown.md) |
+| MCP space and prompts (P3.7) | Bounds, free spots and boxes in answers, placement beside elements, `add_explanation`, and three workflow prompts | [ADR 0039](decisions/0039-mcp-layout-and-prompts.md) |
 
 ## How We Test
 
@@ -68,7 +69,7 @@ PR #2:
 | `realtime.spec.ts` | Live edits, presence, merging, live permission changes, socket rejecting viewers and forged tickets, and soft locks |
 | `links.spec.ts` | Element links, `[[` and `@`, and search hiding inaccessible boards |
 | `teams.spec.ts` | When Teams is disabled, framing is blocked and Teams pages return 404 |
-| `mcp.spec.ts` | Token from `/account` draws on a board via MCP, open editor renders Markdown and Mermaid, and read-only/revoked tokens are rejected |
+| `mcp.spec.ts` | Token from `/account` draws on a board via MCP, open editor renders Markdown and Mermaid, read-only/revoked tokens are rejected, and placement/explanations/prompts work |
 | `mise run helm:check` | Lints and renders the Helm chart (no cluster required) |
 
 ## What's Left

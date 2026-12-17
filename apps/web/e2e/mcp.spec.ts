@@ -197,3 +197,58 @@ test("images in Markdown (ADR 0038): board images render in blocks and notes, ou
   await expect(note.locator(".md-img-blocked")).toHaveText("[image: x]");
   expect(outside).toEqual([]);
 });
+
+test("MCP knows the space (ADR 0039): boxes, placement beside, explanations, prompts", async ({
+  page,
+}) => {
+  await loginAs(page, "dave");
+  const token = await newToken(page, "e2e layout", "Read and write");
+  const { value: board } = await call(page, token, "create_board", { title: "Layout" });
+
+  const { value: empty } = await call(page, token, "get_board", { board_id: board.id });
+  expect(empty.space.empty).toBe(true);
+
+  const { value: drawn } = await call(page, token, "add_shapes", {
+    board_id: board.id,
+    shapes: [{ type: "rectangle", ref: "a", x: 0, y: 0, width: 200, height: 100, text: "API" }],
+  });
+  const box = drawn.created[0];
+  expect(box).toMatchObject({ x: 0, y: 0, width: 200, height: 100 });
+
+  // a second drawing placed beside the first, never on top of it
+  const { value: beside } = await call(page, token, "add_shapes", {
+    board_id: board.id,
+    at: { beside: box.id, side: "below", gap: 40 },
+    shapes: [{ type: "rectangle", x: 0, y: 0, width: 200, height: 100, text: "DB" }],
+  });
+  expect(beside.created[0].y).toBeGreaterThanOrEqual(140);
+
+  // an explanation beside the API box, with an arrow bound to it
+  const { value: why } = await call(page, token, "add_explanation", {
+    board_id: board.id,
+    element_id: box.id,
+    markdown: "**API**: the only way in",
+  });
+  expect(why.x).toBeGreaterThanOrEqual(200);
+  expect(why.arrow_id).toBeTruthy();
+
+  const { value: after } = await call(page, token, "get_board", { board_id: board.id });
+  expect(after.space.empty).toBe(false);
+  expect(after.space.bounds.width).toBeGreaterThan(200);
+
+  // the workflows ("skills") are listed as MCP prompts
+  const res = await page.request.post("/api/mcp", {
+    headers: {
+      authorization: `Bearer ${token}`,
+      accept: "application/json, text/event-stream",
+      "content-type": "application/json",
+    },
+    data: { jsonrpc: "2.0", id: 1, method: "prompts/list", params: {} },
+  });
+  const names = (
+    (await res.json()) as { result: { prompts: { name: string }[] } }
+  ).result.prompts.map((p) => p.name);
+  expect(names).toEqual(
+    expect.arrayContaining(["explain_with_drawings", "draw_architecture", "review_board"]),
+  );
+});
