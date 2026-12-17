@@ -166,9 +166,40 @@ jobs:
             --set ingress.host=board.example.com
           \`\`\`
 
-          ### MCP Server
-          Sabbora ships a built-in Streamable HTTP MCP server at \`https://<your-host>/api/mcp\`.
-          Create a Personal Access Token (\`sab_…\`) from \`/account\` and use the attached \`mcp-config.example.json\`.
+          ### MCP Server (AI Assistants)
+          Sabbora ships a built-in **Streamable HTTP MCP server** at \`https://<your-host>/api/mcp\` (part of the \`web\` image — no separate installation required).
+
+          #### 1. Create a Personal Access Token
+          1. Sign in to Sabbora and open **\`/account\`**.
+          2. Create a new token with a name, scope (\`read\` or \`write\`), and expiration.
+          3. Copy the generated token (\`sab_…\` — shown once).
+
+          #### 2. Connect your MCP client
+          **Claude Code (CLI):**
+          \`\`\`bash
+          claude mcp add --transport http sabbora https://board.example.com/api/mcp \\
+            --header "Authorization: Bearer sab_YOUR_PERSONAL_ACCESS_TOKEN"
+          \`\`\`
+
+          **Cursor / Claude Desktop / Generic MCP client** (also attached as \`mcp-config.example.json\`):
+          \`\`\`json
+          {
+            "mcpServers": {
+              "sabbora": {
+                "type": "http",
+                "url": "https://board.example.com/api/mcp",
+                "headers": {
+                  "Authorization": "Bearer sab_YOUR_PERSONAL_ACCESS_TOKEN"
+                }
+              }
+            }
+          }
+          \`\`\`
+
+          #### Available MCP Tools
+          - **Identity & Boards:** \`whoami\`, \`list_boards\`, \`create_board\`, \`get_board\`, \`get_board_image\`, \`get_link\`
+          - **Drawing & Editing:** \`add_shapes\`, \`update_elements\`, \`delete_elements\`, \`upload_image\`
+          - **Rich Content:** \`add_markdown\`, \`add_diagram\` (Mermaid & PlantUML), \`add_note\`
           EOF
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
