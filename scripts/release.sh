@@ -6,6 +6,21 @@
 #   scripts/release.sh v0.2.0     # explicit version
 set -euo pipefail
 
+# Wait for a workflow run to finish; brief API/network errors are retried, not taken as failure.
+wait_run() {
+  local id=$1 state
+  while :; do
+    state=$(gh run view "$id" --json status,conclusion -q '.status+" "+.conclusion' 2>/dev/null || true)
+    case $state in
+      "completed success") return 0 ;;
+      completed*) echo "run $id: ${state#completed }" >&2; return 1 ;;
+      "") echo "  (GitHub unreachable, retrying)" ;;
+      *) echo "  $state" ;;
+    esac
+    sleep 30
+  done
+}
+
 branch=$(git branch --show-current)
 sha=$(git rev-parse HEAD)
 
@@ -42,7 +57,7 @@ for _ in $(seq 60); do
 done
 [[ -n $run ]] || { echo "no CI run started for this commit" >&2; exit 1; }
 
-if ! gh run watch "$run" --exit-status --interval 30; then
+if ! wait_run "$run"; then
   echo "CI failed: no release. Details: gh run view $run --log-failed" >&2
   exit 1
 fi
@@ -59,7 +74,7 @@ for _ in $(seq 30); do
   sleep 10
 done
 if [[ -n $rel ]]; then
-  gh run watch "$rel" --exit-status --interval 30
+  wait_run "$rel"
   gh release view "$version" --web 2>/dev/null || gh release view "$version"
 else
   echo "tag pushed; follow it with: gh run list --workflow release.yml"
