@@ -61,5 +61,7 @@ Every tag matching `v1.2.3` publishes these images to GHCR along with the chart 
 - `ghcr.io/taha2samy-3/sabbora-tools`
 - `ghcr.io/taha2samy-3/sabbora-realtime`
 
+To cut a release, run `scripts/release.sh v1.2.3` from `main`. It pushes the branch, waits for CI on that commit, and pushes the tag. Then it waits for the release workflow and creates the GitHub Release with your own `gh` account, so the release shows up under your name and not `github-actions[bot]`.
+
 ## Testing
 `mise run helm:check` lints and renders the chart twice: once with the bundled data stores, and once with external services. It does not talk to any cluster. CI runs it on every PR.

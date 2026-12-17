@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Push the current branch, wait for CI on that exact commit, then tag a release.
-# The tag push starts .github/workflows/release.yml (images, Helm chart, GitHub release).
+# The tag push starts .github/workflows/release.yml (images, Helm chart, release bundle);
+# then this script creates the GitHub release with your gh account, under your name.
 #
 #   scripts/release.sh            # next patch version (v0.1.0 -> v0.1.1)
 #   scripts/release.sh v0.2.0     # explicit version
@@ -19,6 +20,17 @@ wait_run() {
     esac
     sleep 30
   done
+}
+
+# Run a command again on failure (GitHub API timeouts), up to 5 tries.
+retry() {
+  local n
+  for n in 1 2 3 4 5; do
+    "$@" && return 0
+    echo "  (try $n failed, retrying)" >&2
+    sleep 15
+  done
+  return 1
 }
 
 branch=$(git branch --show-current)
@@ -73,9 +85,21 @@ for _ in $(seq 30); do
   [[ -n $rel ]] && break
   sleep 10
 done
-if [[ -n $rel ]]; then
-  wait_run "$rel"
-  gh release view "$version" --web 2>/dev/null || gh release view "$version"
-else
-  echo "tag pushed; follow it with: gh run list --workflow release.yml"
+[[ -n $rel ]] || { echo "the release workflow did not start: gh run list --workflow release.yml" >&2; exit 1; }
+if ! wait_run "$rel"; then
+  echo "release workflow failed: gh run view $rel --log-failed" >&2
+  exit 1
 fi
+
+# The release is created here, with your gh account, so it is published under your name.
+echo "==> creating the GitHub release $version as $(gh api user -q .login)"
+bundle=$(mktemp -d)
+trap 'rm -rf "$bundle"' EXIT
+download() { rm -rf "${bundle:?}"/*; gh run download "$rel" -n release-bundle -D "$bundle"; }
+retry download
+(cd "$bundle" && sha256sum -c checksums.txt)
+flags=(--verify-tag --title "$version" --notes-file "$bundle/release-notes.md" --generate-notes)
+[[ $(cat "$bundle/prerelease") == true ]] && flags+=(--prerelease) || flags+=(--latest)
+gh release create "$version" "${flags[@]}" \
+  "$bundle"/sabbora-*.tgz "$bundle/mcp-config.example.json" "$bundle/checksums.txt"
+gh release view "$version" --json url,author -q '.url+" (by "+.author.login+")"'

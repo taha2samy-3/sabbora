@@ -2,14 +2,19 @@ name: Release
 
 # Pushing a version tag (e.g. v1.0.0 or v1.0.0-rc.1) validates the repo,
 # publishes multi-arch Docker images (web, tools, realtime) and the Helm chart
-# to GHCR, and creates a GitHub Release with the chart archive, checksums, and
-# MCP client configuration.
+# to GHCR, and uploads a "release-bundle" artifact: the chart archive, checksums,
+# MCP client configuration and the release notes.
+#
+# The GitHub Release itself is created by scripts/release.sh with the
+# maintainer's own gh account, so it is published under their name and not
+# github-actions[bot]. Pushing a tag by hand: run that script's last step, or
+#   gh run download <run> -n release-bundle && gh release create <tag> ...
 on:
   push:
     tags: ["v*.*.*"]
 
 permissions:
-  contents: write
+  contents: read
   packages: write
   id-token: write
   attestations: write
@@ -103,7 +108,7 @@ jobs:
           path: sabbora-*.tgz
 
   release:
-    name: GitHub Release
+    name: Release bundle
     runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: [images, chart]
@@ -199,15 +204,21 @@ jobs:
           #### Available MCP Tools
           - **Identity & Boards:** \`whoami\`, \`list_boards\`, \`create_board\`, \`get_board\`, \`get_board_image\`, \`get_link\`
           - **Drawing & Editing:** \`add_shapes\`, \`update_elements\`, \`delete_elements\`, \`upload_image\`
-          - **Rich Content:** \`add_markdown\`, \`add_diagram\` (Mermaid & PlantUML), \`add_note\`
+          - **Rich Content:** \`add_markdown\`, \`add_diagram\` (Mermaid & PlantUML), \`add_explanation\`, \`add_note\`
+          - **Placement:** \`add_shapes\`, \`add_markdown\`, \`add_diagram\` and \`upload_image\` accept \`at: { beside, side }\`; \`get_board\` returns the board's bounds and free space
+          - **Prompts (workflows):** \`explain_with_drawings\`, \`draw_architecture\`, \`review_board\`
           EOF
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+      - name: Upload release bundle (the release is created by scripts/release.sh)
+        run: |
+          cp release-notes.md dist/
+          echo "${{ steps.prep.outputs.prerelease }}" > dist/prerelease
+      - uses: actions/upload-artifact@v4
         with:
-          body_path: release-notes.md
-          generate_release_notes: true
-          prerelease: ${{ steps.prep.outputs.prerelease }}
-          files: |
+          name: release-bundle
+          retention-days: 7
+          path: |
             dist/sabbora-*.tgz
             dist/mcp-config.example.json
             dist/checksums.txt
+            dist/release-notes.md
+            dist/prerelease
