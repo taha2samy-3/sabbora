@@ -171,7 +171,10 @@ test("general access and share links (signed-in only, capped, revocable)", async
     "Everyone in the company can comment",
   ]);
   await dialog.getByTestId("general-access").selectOption("viewer");
-  await expect(carol.page.goto(`/s/${sceneId}`).then((r) => r?.status())).resolves.toBe(200);
+  // the select saves in the background: retry until the new access is stored
+  await expect
+    .poll(async () => (await carol.page.goto(`/s/${sceneId}`))?.status(), { timeout: 10_000 })
+    .toBe(200);
   await expect(carol.page.getByTestId("role-badge")).toHaveText("View only");
   await dialog.getByTestId("general-access").selectOption("restricted");
 

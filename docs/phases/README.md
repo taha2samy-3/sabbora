@@ -72,7 +72,7 @@ Decisions are recorded in [../decisions/](../decisions/), and specs in [../specs
 | P3.4 | Comments + mentions + notifications (email via SMTP) | ⬜ |
 | P3.5 | Libraries + templates + presentation mode | ⬜ |
 | P3.6 | Markdown M2, Links L2, and Diagrams D2 (Kroki) | ⬜ |
-| P3.7 | **MCP server + personal access tokens:** AI assistants authenticate with a token to draw, edit, upload images, and write Markdown, Mermaid, PlantUML, and notes | ✅ [ADR 0034](../decisions/0034-mcp-and-tokens.md) |
+| P3.7 | **MCP server + personal access tokens:** AI assistants authenticate with a token to draw, edit, upload images, and write Markdown, Mermaid, PlantUML, and notes | ✅ [ADR 0034](../decisions/0034-mcp-and-tokens.md), [0039](../decisions/0039-mcp-layout-and-prompts.md) |
 
 ## Phase 4: Enterprise
 **Goal:** A sellable release ready to deploy on customer infrastructure.

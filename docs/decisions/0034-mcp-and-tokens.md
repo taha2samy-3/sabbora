@@ -44,3 +44,5 @@ AI assistants (Claude Code, Claude Desktop, or any MCP client) need to access Sa
 - Anyone holding a valid token can do everything its owner can. That is why expiration is bounded, read-only scope is supported, and tokens can be revoked.
 - Markdown written by an assistant does not appear as a rendered image until someone opens the board.
 - `get_board_image` returns the latest browser-saved thumbnail, which may lag behind the newest edits.
+
+> Spatial awareness (boxes, `at`, `add_explanation`) and workflow prompts: see [ADR 0039](0039-mcp-layout-and-prompts.md).

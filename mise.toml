@@ -2,6 +2,7 @@
 [tools]
 node = "24"
 pnpm = "12.29.0"
+shellcheck = "0.11.0"
 
 [env]
 _.file = { path = ".env", redact = false }

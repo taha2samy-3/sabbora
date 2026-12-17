@@ -2,6 +2,7 @@
 // Elements come out complete (every field Excalidraw 0.18 keeps), because open editors take them
 // as they are through the realtime relay, without Excalidraw's own restore step.
 import { generateNKeysBetween } from "fractional-indexing";
+import { estimateMarkdownHeight } from "./layout.ts";
 
 export type El = Record<string, unknown> & {
   id: string;
@@ -226,8 +227,8 @@ export function markdownBlock(
   } = {},
 ) {
   const width = Math.min(1600, Math.max(240, opts.width ?? 560));
-  const lines = source.split("\n").length;
-  const height = Math.max(80, Math.min(2000, lines * 28 + 32));
+  // a guess until a browser draws it, good enough that nothing gets placed on top of it
+  const height = estimateMarkdownHeight(source, width, opts.fontSize ?? 20);
   return {
     ...image("", x, y, width, height),
     fileId: null,
