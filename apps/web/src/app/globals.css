@@ -1,0 +1,326 @@
+@import "tailwindcss";
+
+/* Design tokens (ui.tsx). Brand = the board's accent, so the dashboard and the editor match. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --color-brand: #6965db;
+  --color-brand-strong: #5551c9;
+  --color-brand-soft: #ececfb;
+  /* cards, menus, dialogs, bars */
+  --color-surface: #ffffff;
+}
+
+/* Dark mode: the same classes, other colours. Neutrals flip, tints darken, text on tints
+   lightens, so every page follows without dark: variants everywhere. */
+.dark {
+  color-scheme: dark;
+  --color-surface: #1e1e22;
+  --color-brand-strong: #8b88ee;
+  --color-brand-soft: #2c2b4d;
+  --color-stone-50: #131316;
+  --color-stone-100: #27272c;
+  --color-stone-200: #323238;
+  --color-stone-300: #42424a;
+  --color-stone-400: #6e6e78;
+  --color-stone-500: #9d9da6;
+  --color-stone-600: #b6b6be;
+  --color-stone-700: #d0d0d7;
+  --color-stone-800: #e5e5ea;
+  --color-stone-900: #f4f4f6;
+  --color-stone-950: #fafafa;
+  --color-red-50: color-mix(in oklab, var(--color-red-500) 10%, #1c1c20);
+  --color-red-100: color-mix(in oklab, var(--color-red-500) 18%, #1c1c20);
+  --color-red-200: color-mix(in oklab, var(--color-red-500) 30%, #1c1c20);
+  --color-red-600: var(--color-red-400);
+  --color-red-700: var(--color-red-300);
+  --color-red-800: var(--color-red-300);
+  --color-red-900: var(--color-red-300);
+  --color-amber-50: color-mix(in oklab, var(--color-amber-500) 10%, #1c1c20);
+  --color-amber-100: color-mix(in oklab, var(--color-amber-500) 18%, #1c1c20);
+  --color-amber-200: color-mix(in oklab, var(--color-amber-500) 30%, #1c1c20);
+  --color-amber-600: var(--color-amber-400);
+  --color-amber-700: var(--color-amber-300);
+  --color-amber-800: var(--color-amber-300);
+  --color-amber-900: var(--color-amber-300);
+  --color-emerald-50: color-mix(in oklab, var(--color-emerald-500) 10%, #1c1c20);
+  --color-emerald-100: color-mix(in oklab, var(--color-emerald-500) 18%, #1c1c20);
+  --color-emerald-200: color-mix(in oklab, var(--color-emerald-500) 30%, #1c1c20);
+  --color-emerald-600: var(--color-emerald-400);
+  --color-emerald-700: var(--color-emerald-300);
+  --color-emerald-800: var(--color-emerald-300);
+  --color-emerald-900: var(--color-emerald-300);
+  --color-sky-50: color-mix(in oklab, var(--color-sky-500) 10%, #1c1c20);
+  --color-sky-100: color-mix(in oklab, var(--color-sky-500) 18%, #1c1c20);
+  --color-sky-200: color-mix(in oklab, var(--color-sky-500) 30%, #1c1c20);
+  --color-sky-600: var(--color-sky-400);
+  --color-sky-700: var(--color-sky-300);
+  --color-sky-800: var(--color-sky-300);
+  --color-sky-900: var(--color-sky-300);
+  --color-rose-50: color-mix(in oklab, var(--color-rose-500) 10%, #1c1c20);
+  --color-rose-100: color-mix(in oklab, var(--color-rose-500) 18%, #1c1c20);
+  --color-rose-200: color-mix(in oklab, var(--color-rose-500) 30%, #1c1c20);
+  --color-rose-600: var(--color-rose-400);
+  --color-rose-700: var(--color-rose-300);
+  --color-rose-800: var(--color-rose-300);
+  --color-rose-900: var(--color-rose-300);
+  --color-violet-50: color-mix(in oklab, var(--color-violet-500) 10%, #1c1c20);
+  --color-violet-100: color-mix(in oklab, var(--color-violet-500) 18%, #1c1c20);
+  --color-violet-200: color-mix(in oklab, var(--color-violet-500) 30%, #1c1c20);
+  --color-violet-600: var(--color-violet-400);
+  --color-violet-700: var(--color-violet-300);
+  --color-violet-800: var(--color-violet-300);
+  --color-violet-900: var(--color-violet-300);
+  --color-teal-50: color-mix(in oklab, var(--color-teal-500) 10%, #1c1c20);
+  --color-teal-100: color-mix(in oklab, var(--color-teal-500) 18%, #1c1c20);
+  --color-teal-200: color-mix(in oklab, var(--color-teal-500) 30%, #1c1c20);
+  --color-teal-600: var(--color-teal-400);
+  --color-teal-700: var(--color-teal-300);
+  --color-teal-800: var(--color-teal-300);
+  --color-teal-900: var(--color-teal-300);
+  --color-orange-50: color-mix(in oklab, var(--color-orange-500) 10%, #1c1c20);
+  --color-orange-100: color-mix(in oklab, var(--color-orange-500) 18%, #1c1c20);
+  --color-orange-200: color-mix(in oklab, var(--color-orange-500) 30%, #1c1c20);
+  --color-orange-600: var(--color-orange-400);
+  --color-orange-700: var(--color-orange-300);
+  --color-orange-800: var(--color-orange-300);
+  --color-orange-900: var(--color-orange-300);
+  --color-indigo-50: color-mix(in oklab, var(--color-indigo-500) 10%, #1c1c20);
+  --color-indigo-100: color-mix(in oklab, var(--color-indigo-500) 18%, #1c1c20);
+  --color-indigo-200: color-mix(in oklab, var(--color-indigo-500) 30%, #1c1c20);
+  --color-indigo-600: var(--color-indigo-400);
+  --color-indigo-700: var(--color-indigo-300);
+  --color-indigo-800: var(--color-indigo-300);
+  --color-indigo-900: var(--color-indigo-300);
+}
+
+:root {
+  color-scheme: light;
+}
+
+body {
+  @apply bg-stone-50 text-stone-900 antialiased;
+}
+
+/* Native <select> with one chevron everywhere */
+.ui-select {
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='%2378716c'%3E%3Cpath d='M5.3 7.3a1 1 0 0 1 1.4 0L10 10.6l3.3-3.3a1 1 0 1 1 1.4 1.4l-4 4a1 1 0 0 1-1.4 0l-4-4a1 1 0 0 1 0-1.4z'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.5rem center;
+  background-size: 1rem;
+}
+[dir="rtl"] .ui-select {
+  background-position: left 0.5rem center;
+}
+
+/* <details> menus: no disclosure triangle */
+details > summary {
+  list-style: none;
+}
+details > summary::-webkit-details-marker {
+  display: none;
+}
+
+/* The board header already shows who else is here; Excalidraw's own avatar row repeats it */
+.excalidraw .layer-ui__wrapper__top-right .UserList__wrapper,
+.excalidraw .UserList-Wrapper .UserList {
+  display: none;
+}
+
+/* Markdown inside board notes (P1.13): sanitized HTML from markdownToHtml */
+.note-md > * + * {
+  margin-top: 0.5em;
+}
+.note-md .note-diagram {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+.note-md .note-math {
+  display: inline-block;
+}
+.note-md .note-math-display {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0.25rem auto;
+}
+.note-md .note-diagram-error {
+  color: #c92a2a;
+  font-size: 0.75rem;
+}
+.note-md h1 {
+  font-size: 1.25em;
+  font-weight: 700;
+}
+.note-md h2 {
+  font-size: 1.12em;
+  font-weight: 700;
+}
+.note-md h3,
+.note-md h4,
+.note-md h5,
+.note-md h6 {
+  font-weight: 600;
+}
+.note-md ul,
+.note-md ol {
+  list-style: none;
+  padding: 0;
+}
+.note-md li {
+  position: relative;
+  padding-inline-start: 1.2em;
+}
+.note-md li .md-marker {
+  position: absolute;
+  inset-inline-start: 0;
+  color: #78716c;
+}
+.note-md li[data-task] {
+  padding-inline-start: 1.5em;
+}
+.note-md li[data-task] input {
+  position: absolute;
+  inset-inline-start: 0;
+  top: 0.3em;
+}
+.note-md a {
+  color: #1971c2;
+  text-decoration: underline;
+}
+.note-md code {
+  font-family: ui-monospace, monospace;
+  font-size: 0.85em;
+  background: #f5f5f4;
+  border-radius: 4px;
+  padding: 0.05em 0.3em;
+}
+.note-md pre {
+  background: #f5f5f4;
+  border-radius: 6px;
+  padding: 0.5em 0.7em;
+  white-space: pre-wrap;
+}
+.note-md pre code {
+  background: none;
+  padding: 0;
+}
+.note-md blockquote {
+  border-inline-start: 3px solid #d6d3d1;
+  padding-inline-start: 0.6em;
+  color: #57534e;
+}
+.note-md table {
+  border-collapse: collapse;
+  font-size: 0.9em;
+}
+.note-md th,
+.note-md td {
+  border: 1px solid #e7e5e4;
+  padding: 0.15em 0.45em;
+}
+.note-md th {
+  background: #fafaf9;
+}
+.note-md hr {
+  border-color: #e7e5e4;
+}
+.note-md .md-alert {
+  border-inline-start: 3px solid;
+  border-radius: 4px;
+  padding: 0.3em 0.6em;
+}
+.note-md .md-alert-title {
+  font-weight: 700;
+}
+.note-md .md-alert-note {
+  border-color: #0969da;
+  background: rgb(9 105 218 / 0.08);
+}
+.note-md .md-alert-note .md-alert-title {
+  color: #0969da;
+}
+.note-md .md-alert-tip {
+  border-color: #1a7f37;
+  background: rgb(26 127 55 / 0.08);
+}
+.note-md .md-alert-tip .md-alert-title {
+  color: #1a7f37;
+}
+.note-md .md-alert-important {
+  border-color: #8250df;
+  background: rgb(130 80 223 / 0.08);
+}
+.note-md .md-alert-important .md-alert-title {
+  color: #8250df;
+}
+.note-md .md-alert-warning {
+  border-color: #9a6700;
+  background: rgb(154 103 0 / 0.09);
+}
+.note-md .md-alert-warning .md-alert-title {
+  color: #9a6700;
+}
+.note-md .md-alert-caution {
+  border-color: #cf222e;
+  background: rgb(207 34 46 / 0.08);
+}
+.note-md .md-alert-caution .md-alert-title {
+  color: #cf222e;
+}
+/* Images in notes (ADR 0038): board files only; others show their alt text */
+.note-md img.md-img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: 6px;
+}
+.note-md .md-img-blocked {
+  color: #78716c;
+  font-style: italic;
+}
+/* Board thumbnails are drawn light; in dark mode, the same filter Excalidraw uses on its canvas */
+.dark .board-thumb {
+  filter: invert(93%) hue-rotate(180deg);
+}
+
+/* "Link to object" pick mode */
+body[data-picking="true"] canvas {
+  /* biome-ignore lint/complexity/noImportantStyles: Excalidraw sets the canvas cursor inline */
+  cursor: crosshair !important;
+}
+
+/* A selected Markdown block is an image to Excalidraw but text to the user:
+   hide "Crop image" and replace the "double click to crop" hint */
+body[data-md-block-selected="true"] .excalidraw button[aria-label="Crop image"] {
+  display: none;
+}
+body[data-md-block-selected="true"] .excalidraw .HintViewer > span {
+  display: none;
+}
+body[data-md-block-selected="true"] .excalidraw .HintViewer::after {
+  content: "Double-click or press Enter to edit the Markdown";
+}
+
+/* Markdown in notes, dark mode */
+.dark .note-md code,
+.dark .note-md pre {
+  background: #2a2a30;
+}
+.dark .note-md th {
+  background: #26262b;
+}
+.dark .note-md th,
+.dark .note-md td,
+.dark .note-md hr {
+  border-color: #3a3a42;
+}
+.dark .note-md blockquote {
+  border-color: #4a4a52;
+  color: #b6b6be;
+}
+.dark .note-md a {
+  color: #74b0f0;
+}

@@ -1,0 +1,97 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Lint · typecheck · test · build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jdx/mise-action@v2 # installs node + pnpm from mise.toml (ADR 0007)
+      - run: pnpm install --frozen-lockfile
+      - run: mise run lint
+      - run: mise run typecheck
+      - run: mise run test
+      - run: mise run build
+
+  helm:
+    name: Helm chart
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+      - name: Lint and render (bundled and external data stores)
+        run: bash deploy/helm/check.sh
+
+  docker:
+    name: Docker build (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: web, dockerfile: apps/web/Dockerfile, target: web }
+          - { name: tools, dockerfile: apps/web/Dockerfile, target: tools }
+          - { name: realtime, dockerfile: apps/realtime/Dockerfile, target: realtime }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          target: ${{ matrix.target }}
+          push: false
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+
+  e2e:
+    name: Compose stack + smoke tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    needs: check
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jdx/mise-action@v2
+      - run: pnpm install --frozen-lockfile
+      - name: Generate .env
+        run: bash scripts/init-env.sh
+      - name: Start the full stack (infra + web container)
+        run: mise run up:all
+      - name: OIDC smoke test (Keycloak dev realm)
+        run: mise run smoke:oidc
+      - name: Root smoke test
+        run: mise run smoke:root
+      - name: Browser e2e (Playwright)
+        run: |
+          pnpm --filter @sabbora/web exec playwright install --with-deps chromium
+          cd apps/web && pnpm exec playwright test
+      - name: Upload Playwright results
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-results
+          path: apps/web/e2e/.results
+          include-hidden-files: true # .results starts with a dot
+      - name: Data stores are not published outside localhost
+        run: |
+          docker compose ps --format '{{.Name}} {{.Ports}}' | tee ports.txt
+          if grep -E '0\.0\.0\.0:(5432|6379|8080|9000)' ports.txt; then echo "data store exposed"; exit 1; fi
+      - name: Logs on failure
+        if: failure()
+        run: docker compose --profile dev --profile idp --profile app logs --tail=200

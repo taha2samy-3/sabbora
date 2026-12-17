@@ -1,0 +1,10 @@
+apiVersion: v2
+name: sabbora
+description: Sabbora, a self-hosted whiteboard for companies, with sign-in through your IdP (OIDC)
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+keywords: [whiteboard, excalidraw, markdown, mermaid, plantuml, oidc]
+home: https://github.com/taha2samy-3/sabbora
+sources: [https://github.com/taha2samy-3/sabbora]
+kubeVersion: ">=1.27.0-0"

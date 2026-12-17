@@ -1,0 +1,165 @@
+# Sabbora Helm chart (ADR 0035). The smallest install:
+#   helm install sabbora deploy/helm/sabbora \
+#     --set appUrl=https://board.example.com \
+#     --set oidc.issuer=https://idp.example.com/realms/acme \
+#     --set oidc.clientId=sabbora --set secrets.oidcClientSecret=... \
+#     --set root.email=admin@example.com --set ingress.host=board.example.com
+# Secrets left empty are generated once and kept across upgrades.
+
+# The public URL people open (https in production). Sign-in redirects and links use it.
+appUrl: ""
+
+image:
+  registry: ghcr.io
+  repository: taha2samy-3/sabbora
+  # empty = the chart's appVersion
+  tag: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+oidc:
+  issuer: ""
+  clientId: sabbora
+  scopes: "openid profile email offline_access"
+  groupsClaim: groups
+  # comma separated IdP groups: admins, and (when set) the only groups allowed in
+  adminGroups: ""
+  allowedGroups: ""
+
+root:
+  # the break-glass root account (password + TOTP); its password comes from secrets.rootPassword
+  email: ""
+  loginEnabled: true
+  # comma separated CIDRs allowed to use /root (empty = anywhere)
+  allowedIps: ""
+
+# Policies (spec 04): what sharing may do on this instance
+policy:
+  maxLinkRole: commenter # viewer | commenter | editor
+  shareLinkMaxDays: 30
+  allowShareWithGuests: false
+  allowMemberCreateGroups: true
+  apiTokenMaxDays: 90
+
+teams:
+  enabled: false
+  appId: ""
+
+# Everything secret. Use existingSecret to bring your own (same keys as templates/secret.yaml).
+existingSecret: ""
+secrets:
+  appSecret: "" # >= 32 chars; generated when empty
+  appEncryptionKey: "" # base64 of 32 bytes; generated when empty
+  oidcClientSecret: ""
+  rootPassword: "" # generated when empty: read it from the Secret after install
+  # only when postgresql.enabled=false / valkey / s3 are external:
+  databaseUrl: ""
+  redisUrl: ""
+  s3AccessKey: "" # generated when empty and seaweedfs.enabled
+  s3SecretKey: ""
+
+# Extra env for web and realtime, e.g. OIDC_ALLOW_INSECURE
+extraEnv: []
+
+web:
+  replicas: 2
+  resources:
+    requests: { cpu: 200m, memory: 384Mi }
+    limits: { memory: 1Gi }
+  podAnnotations: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+realtime:
+  # replicas share rooms through Valkey; browsers connect over WebSocket only, so no sticky sessions
+  replicas: 2
+  resources:
+    requests: { cpu: 100m, memory: 128Mi }
+    limits: { memory: 512Mi }
+  podAnnotations: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+migrate:
+  resources:
+    requests: { cpu: 100m, memory: 128Mi }
+    limits: { memory: 512Mi }
+
+ingress:
+  enabled: true
+  className: nginx
+  host: ""
+  annotations:
+    # pictures come in through the app (10 MB) and MCP uploads in base64 (~14 MB)
+    nginx.ingress.kubernetes.io/proxy-body-size: 16m
+    # Socket.IO keeps a WebSocket open
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+  tls:
+    enabled: true
+    # empty = <release>-tls (cert-manager can fill it through annotations)
+    secretName: ""
+
+# Kroki renders PlantUML (internal only, ADR 0028)
+kroki:
+  enabled: true
+  image: yuzutech/kroki@sha256:9aba2e09c41bffffe211550d361f94f8e040ed0bfdb39e23658a079ded563fc8
+  resources:
+    requests: { cpu: 100m, memory: 512Mi }
+    limits: { memory: 768Mi }
+
+# Bundled data stores: fine to try Sabbora, or small teams. In production prefer managed
+# Postgres / Valkey (Redis) / S3: set enabled=false and fill secrets.databaseUrl, redisUrl, s3.
+postgresql:
+  enabled: true
+  image: postgres:17-alpine
+  storage: 10Gi
+  storageClass: ""
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { memory: 1Gi }
+
+valkey:
+  enabled: true
+  image: valkey/valkey:9.2-alpine
+  storage: 2Gi
+  storageClass: ""
+  resources:
+    requests: { cpu: 50m, memory: 64Mi }
+    limits: { memory: 256Mi }
+
+seaweedfs:
+  enabled: true
+  image: chrislusf/seaweedfs:4.58
+  storage: 20Gi
+  storageClass: ""
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { memory: 1Gi }
+
+# External S3 (when seaweedfs.enabled=false)
+s3:
+  endpoint: ""
+  region: us-east-1
+  bucket: sabbora
+
+networkPolicy:
+  # data stores and Kroki accept only Sabbora's pods
+  enabled: true
+
+serviceAccount:
+  create: true
+  name: ""
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  runAsGroup: 1000
+  fsGroup: 1000
+  seccompProfile: { type: RuntimeDefault }
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: false
+  capabilities: { drop: [ALL] }

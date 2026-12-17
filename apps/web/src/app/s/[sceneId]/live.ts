@@ -1,0 +1,260 @@
+"use client";
+// The board's realtime connection (P2.1–P2.2, ADR 0031): edits from the others are reconciled
+// into the canvas as they happen, cursors and names show, a Markdown block being edited by
+// someone is locked for the rest, and permission changes apply without a reload. Saving stays
+// with the editor's autosave; the server merges every save (see the scene PUT route).
+import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
+import type { Role } from "@sabbora/shared";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { io, type Socket } from "socket.io-client";
+
+type ExcalidrawModule = typeof import("@excalidraw/excalidraw");
+type El = {
+  id: string;
+  version: number;
+  versionNonce: number;
+  type: string;
+  updated?: number;
+  fileId?: string | null;
+  isDeleted?: boolean;
+};
+
+export type Peer = {
+  sid: string;
+  userId: string;
+  name: string;
+  color: string;
+  lock: string | null;
+  pointer?: { x: number; y: number; button: "down" | "up"; tool: "pointer" | "laser" };
+};
+
+// ── Markdown block locks, read by markdown-blocks.tsx ──
+const locks = new Map<string, string>(); // elementId → who is editing it
+let announce: ((elementId: string | null) => void) | null = null;
+/** The name of whoever else is editing this block, or null. */
+export const blockLockedBy = (elementId: string) => locks.get(elementId) ?? null;
+/** Tell the others which block we are editing (null: none). */
+export const announceEditing = (elementId: string | null) => announce?.(elementId);
+
+/** Edits made since this long before a newcomer joined are sent to them (they loaded the rest). */
+const RECENT_MS = 10 * 60_000;
+const SEND_EVERY_MS = 60;
+const POINTER_EVERY_MS = 40;
+
+async function fetchTicket(sceneId: string): Promise<string | null> {
+  const res = await fetch(`/api/scenes/${sceneId}/realtime`, { method: "POST" }).catch(() => null);
+  if (!res?.ok) return null;
+  return ((await res.json()) as { ticket: string }).ticket;
+}
+
+const blobToDataURL = (blob: Blob) =>
+  new Promise<string>((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(r.result as string);
+    r.onerror = () => reject(r.error);
+    r.readAsDataURL(blob);
+  });
+
+export function useLive(opts: {
+  api: ExcalidrawImperativeAPI | null;
+  mod: ExcalidrawModule | null;
+  sceneId: string;
+  role: Role;
+  onRole: (role: Role) => void;
+  onRemoved: (why: "access" | "signed-out") => void;
+}) {
+  const { api, mod, sceneId } = opts;
+  const [peers, setPeers] = useState<Peer[]>([]);
+  const [connected, setConnected] = useState(false);
+  const socketRef = useRef<Socket | null>(null);
+  const roleRef = useRef(opts.role);
+  roleRef.current = opts.role;
+  const cb = useRef(opts);
+  cb.current = opts;
+  const lastPointer = useRef(0);
+
+  useEffect(() => {
+    if (!api || !mod) return;
+    const sent = new Map<string, number>(); // element id → version the others have
+    for (const e of api.getSceneElementsIncludingDeleted()) sent.set(e.id, e.version);
+    const peerMap = new Map<string, Peer>();
+    const fetching = new Set<string>();
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let closed = false;
+
+    const socket = io({
+      path: "/socket.io",
+      transports: ["websocket"],
+      reconnectionAttempts: 20,
+      // a fresh ticket for every (re)connect: tickets last a minute
+      auth: (done) => void fetchTicket(sceneId).then((ticket) => done({ ticket: ticket ?? "" })),
+    });
+    socketRef.current = socket;
+
+    const showPeers = () => {
+      const list = [...peerMap.values()];
+      setPeers(list);
+      locks.clear();
+      for (const p of list) if (p.lock) locks.set(p.lock, p.name);
+      api.updateScene({
+        collaborators: new Map(
+          list.map((p) => [
+            p.sid,
+            {
+              id: p.userId,
+              socketId: p.sid,
+              username: p.name,
+              color: { background: p.color, stroke: p.color },
+              ...(p.pointer
+                ? {
+                    pointer: { x: p.pointer.x, y: p.pointer.y, tool: p.pointer.tool },
+                    button: p.pointer.button,
+                  }
+                : {}),
+            },
+          ]),
+        ) as never,
+      });
+    };
+
+    /** images others added: their files arrive once the sender's autosave uploaded them */
+    const loadFiles = (elements: El[], attempt = 0) => {
+      const have = api.getFiles();
+      const missing = elements.filter(
+        (e) =>
+          e.type === "image" &&
+          e.fileId &&
+          !e.isDeleted &&
+          !have[e.fileId] &&
+          !fetching.has(e.fileId),
+      );
+      for (const e of missing) {
+        const id = e.fileId as string;
+        fetching.add(id);
+        void (async () => {
+          const res = await fetch(`/api/scenes/${sceneId}/files/${encodeURIComponent(id)}`).catch(
+            () => null,
+          );
+          fetching.delete(id);
+          if (!res?.ok) {
+            if (attempt < 8 && !closed)
+              setTimeout(() => loadFiles([e], attempt + 1), 1500 * (attempt + 1));
+            return;
+          }
+          const blob = await res.blob();
+          api.addFiles([
+            { id, mimeType: blob.type, dataURL: await blobToDataURL(blob), created: Date.now() },
+          ] as never);
+        })();
+      }
+    };
+
+    const send = () => {
+      timer = null;
+      if (!socket.connected || !["editor", "owner"].includes(roleRef.current)) return;
+      const changed = (api.getSceneElementsIncludingDeleted() as unknown as El[]).filter(
+        (e) => e.version > (sent.get(e.id) ?? -1),
+      );
+      if (!changed.length) return;
+      for (const e of changed) sent.set(e.id, e.version);
+      socket.emit("sync", { elements: changed });
+    };
+    const unsubscribe = api.onChange(() => {
+      if (!timer) timer = setTimeout(send, SEND_EVERY_MS);
+    });
+
+    socket.on("connect", () => setConnected(true));
+    socket.on("disconnect", () => {
+      setConnected(false);
+      peerMap.clear();
+      showPeers();
+    });
+    socket.on("welcome", ({ role }: { role: Role }) => {
+      if (role !== roleRef.current) cb.current.onRole(role);
+      // anything changed while we were away goes out again
+      sent.clear();
+      for (const e of api.getSceneElementsIncludingDeleted()) sent.set(e.id, e.version);
+    });
+    socket.on("sync", ({ elements }: { elements: El[] }) => {
+      const merged = mod.reconcileElements(
+        api.getSceneElementsIncludingDeleted(),
+        elements as never,
+        api.getAppState(),
+      );
+      for (const e of elements) sent.set(e.id, Math.max(sent.get(e.id) ?? -1, e.version));
+      api.updateScene({ elements: merged, captureUpdate: mod.CaptureUpdateAction.NEVER });
+      loadFiles(elements);
+    });
+    socket.on("peer", (p: Peer & { joined?: boolean }) => {
+      peerMap.set(p.sid, {
+        sid: p.sid,
+        userId: p.userId,
+        name: p.name,
+        color: p.color,
+        lock: p.lock,
+      });
+      showPeers();
+      if (!p.joined) return;
+      socket.emit("hello", { to: p.sid });
+      if (["editor", "owner"].includes(roleRef.current)) {
+        const since = Date.now() - RECENT_MS;
+        const recent = (api.getSceneElementsIncludingDeleted() as unknown as El[]).filter(
+          (e) => (e.updated ?? 0) > since,
+        );
+        if (recent.length) socket.emit("snapshot-to", { to: p.sid, elements: recent });
+      }
+    });
+    socket.on("peer-left", ({ sid }: { sid: string }) => {
+      peerMap.delete(sid);
+      showPeers();
+    });
+    socket.on("pointer", (p: NonNullable<Peer["pointer"]> & { sid: string }) => {
+      const peer = peerMap.get(p.sid);
+      if (!peer) return;
+      peer.pointer = { x: p.x, y: p.y, button: p.button, tool: p.tool };
+      showPeers();
+    });
+    socket.on("lock", ({ sid, elementId }: { sid: string; elementId: string | null }) => {
+      const peer = peerMap.get(sid);
+      if (!peer) return;
+      peer.lock = elementId;
+      showPeers();
+    });
+    socket.on("role", ({ role }: { role: Role }) => cb.current.onRole(role));
+    socket.on("access-removed", () => cb.current.onRemoved("access"));
+    socket.on("signed-out", () => cb.current.onRemoved("signed-out"));
+
+    announce = (elementId) => socket.emit("lock", { elementId });
+
+    return () => {
+      closed = true;
+      announce = null;
+      locks.clear();
+      unsubscribe();
+      if (timer) clearTimeout(timer);
+      socket.close();
+      socketRef.current = null;
+    };
+  }, [api, mod, sceneId]);
+
+  /** Excalidraw's onPointerUpdate: our cursor for the others */
+  const onPointerUpdate = useCallback(
+    (p: {
+      pointer: { x: number; y: number; tool: "pointer" | "laser" };
+      button: "down" | "up";
+    }) => {
+      const now = Date.now();
+      if (now - lastPointer.current < POINTER_EVERY_MS) return;
+      lastPointer.current = now;
+      socketRef.current?.volatile.emit("pointer", {
+        x: p.pointer.x,
+        y: p.pointer.y,
+        tool: p.pointer.tool,
+        button: p.button,
+      });
+    },
+    [],
+  );
+
+  return { peers, connected, onPointerUpdate };
+}

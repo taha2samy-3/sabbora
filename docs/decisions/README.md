@@ -1,0 +1,47 @@
+# Decision Log (ADRs)
+
+Every significant decision is recorded here in its own file: `NNNN-short-title.md`.
+Decisions are never deleted. If a decision changes, we create a new ADR and mark the old one **Superseded by NNNN**.
+
+**Template:** [0000-template.md](0000-template.md)
+
+| # | Decision | Status | Date |
+|---|---|---|---|
+| [0001](0001-product-name.md) | Product name: Sabbora | Accepted | 2026-12-16 |
+| [0002](0002-build-on-excalidraw.md) | Build on `@excalidraw/excalidraw` without forking | Accepted | 2026-12-16 |
+| [0003](0003-oidc-only-auth.md) | OIDC-only auth + local Root user | Accepted | 2026-12-16 |
+| [0004](0004-self-hosted-docker-compose.md) | Self-hosted, with Docker Compose as the primary deployment method | Accepted | 2026-12-16 |
+| [0005](0005-rich-blocks-as-images.md) | Markdown and diagrams as image elements + customData | Accepted | 2026-12-16 |
+| [0006](0006-additive-permissions.md) | Additive-only permissions (no deny) | Accepted | 2026-12-16 |
+| [0007](0007-mise.md) | mise for managing tools and tasks | Accepted | 2026-12-16 |
+| [0008](0008-toolchain-versions.md) | Node 24, pnpm 12, TypeScript 6, and Next.js 16 | Accepted | 2026-12-16 |
+| [0009](0009-auth-library.md) | `openid-client` + our own sessions (not Better Auth) | Accepted | 2026-12-16 |
+| [0010](0010-biome.md) | Biome for linting and formatting | Accepted | 2026-12-16 |
+| [0011](0011-drizzle-postgres-js.md) | Drizzle ORM + postgres.js | Accepted | 2026-12-16 |
+| [0012](0012-dev-networking.md) | Single hostname `sabbora.localhost` via Caddy in dev | Accepted | 2026-12-16 |
+| [0013](0013-ids.md) | IDs: prefixed random strings (`usr_...`) | Accepted | 2026-12-16 |
+| [0014](0014-sessions-in-postgres.md) | Sessions in Postgres, cookie holds only a random token | Accepted | 2026-12-16 |
+| [0015](0015-s3-deferred.md) | Defer S3 to Phase 1 and re-evaluate MinIO | Superseded by 0020 | 2026-12-16 |
+| [0016](0016-ts-source-packages.md) | Packages as TS source executed directly by Node 24 | Accepted | 2026-12-16 |
+| [0017](0017-keycloak-dev-mode.md) | Keycloak dev: `start-dev` + realm import + `offline_access` | Accepted | 2026-12-16 |
+| [0018](0018-tools-image.md) | Separate image for migrations and CLI | Accepted | 2026-12-16 |
+| [0019](0019-members-create-spaces-groups.md) | Members can create Shared Spaces and Local Groups | Accepted | 2026-12-16 |
+| [0020](0020-seaweedfs-proxied-files.md) | SeaweedFS for S3, with files proxied through the app | Accepted | 2026-12-16 |
+| [0021](0021-client-side-thumbnails.md) | Thumbnails generated in the editor in Phase 1 | Accepted | 2026-12-16 |
+| [0022](0022-self-hosted-editor-assets.md) | Excalidraw assets served by the app (no CDN) | Accepted | 2026-12-16 |
+| [0023](0023-image-upload-validation.md) | Image validation: true file type and safe SVG (reject, don't sanitize) | Accepted | 2026-12-16 |
+| [0024](0024-connection-points.md) | Connection points as a layer on top of Excalidraw (customData), not a fork | Accepted | 2026-12-16 |
+| [0025](0025-arabic-font.md) | Self-hosted Arabic font wired into Excalidraw fonts | Accepted | 2026-12-16 |
+| [0026](0026-markdown-blocks.md) | Markdown blocks: SVG from browser layout, source in customData | Accepted | 2026-12-16 |
+| [0027](0027-board-notes.md) | Board notes: dedicated table and links to board elements | Accepted | 2026-12-16 |
+| [0028](0028-diagrams-in-markdown.md) | Diagrams in Markdown: Mermaid in the browser and PlantUML on our Kroki | Accepted | 2026-12-16 |
+| [0029](0029-rich-blocks-package.md) | Markdown and diagram code in `packages/rich-blocks` | Accepted | 2026-12-16 |
+| [0030](0030-sharing-and-groups.md) | Sharing and groups: single `effective()` function, and share links become shares | Accepted | 2026-12-16 |
+| [0031](0031-realtime.md) | Realtime: Socket.IO relays edits only, and saves perform a merge | Accepted | 2026-12-16 |
+| [0032](0032-links.md) | Links: `/s/<id>?el=` is the sole format, and `[[`/`@` insert standard Markdown links | Accepted | 2026-12-16 |
+| [0033](0033-teams.md) | Microsoft Teams: tab inside an iframe, login via popup followed by a partitioned cookie | Accepted | 2026-12-16 |
+| [0034](0034-mcp-and-tokens.md) | MCP server and personal access tokens | Accepted | 2026-12-17 |
+| [0035](0035-helm-chart.md) | Helm chart | Accepted | 2026-12-17 |
+| [0036](0036-ui-design-system.md) | Small design system (`ui.tsx`), page layouts, Share dialog, and board bar | Accepted | 2026-12-17 |
+| [0037](0037-dark-mode.md) | Dark mode: one setting per browser, colors flipped via tokens, Excalidraw follows | Accepted | 2026-12-17 |
+| [0038](0038-images-in-markdown.md) | Images in Markdown: board images only, embedded in SVG as data URLs | Accepted | 2026-12-17 |

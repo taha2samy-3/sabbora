@@ -1,0 +1,24 @@
+{
+  "name": "@sabbora/realtime",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node --watch --env-file-if-exists=../../.env src/server.ts",
+    "start": "node src/server.ts",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@sabbora/db": "workspace:*",
+    "@sabbora/shared": "workspace:*",
+    "@socket.io/redis-adapter": "^8.3.0",
+    "drizzle-orm": "0.45.4",
+    "redis": "6.4.0",
+    "socket.io": "^4.8.4"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "vitest": "5.1.2"
+  }
+}

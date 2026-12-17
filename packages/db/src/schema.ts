@@ -1,0 +1,399 @@
+// Sabbora DB schema — Phase 0 subset of spec 04 §8.
+// Tables are plural (`user` is reserved in Postgres). Later phases add groups, shares, scenes…
+import { sql } from "drizzle-orm";
+import {
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  primaryKey,
+  text,
+  timestamp,
+  uniqueIndex,
+} from "drizzle-orm/pg-core";
+
+const ts = (name: string) => timestamp(name, { withTimezone: true, mode: "date" });
+const createdAt = () => ts("created_at").notNull().defaultNow();
+
+export type InstanceRole = "admin" | "member" | "guest";
+export type UserStatus = "active" | "deactivated";
+export type SpaceType = "personal" | "shared";
+export type SpaceRole = "owner" | "editor" | "commenter" | "viewer";
+export type PrincipalType = "user" | "group";
+export type SessionKind = "user" | "root";
+/** root sessions start as `totp-enroll` until TOTP is confirmed (spec 04 §4.2) */
+export type SessionScope = "full" | "totp-enroll";
+export type ActorType = "user" | "root" | "system";
+
+export const users = pgTable(
+  "users",
+  {
+    id: text("id").primaryKey(),
+    email: text("email").notNull(),
+    name: text("name").notNull(),
+    avatarUrl: text("avatar_url"),
+    instanceRole: text("instance_role").$type<InstanceRole>().notNull().default("member"),
+    status: text("status").$type<UserStatus>().notNull().default("active"),
+    createdAt: createdAt(),
+    lastLoginAt: ts("last_login_at"),
+    deactivatedAt: ts("deactivated_at"),
+  },
+  (t) => [index("users_email_idx").on(sql`lower(${t.email})`)],
+);
+
+/** A user is identified by (issuer, subject) — never by email (spec 04 §2.1). */
+export const identities = pgTable(
+  "identities",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    issuer: text("issuer").notNull(),
+    subject: text("subject").notNull(),
+    email: text("email"),
+    groups: jsonb("groups").$type<string[]>().notNull().default([]),
+    rawClaims: jsonb("raw_claims").$type<Record<string, unknown>>().notNull().default({}),
+    createdAt: createdAt(),
+    lastLoginAt: ts("last_login_at"),
+  },
+  (t) => [
+    uniqueIndex("identities_issuer_subject_uq").on(t.issuer, t.subject),
+    index("identities_user_idx").on(t.userId),
+  ],
+);
+
+/** Exactly one local break-glass account (spec 04 §4). */
+export const rootAccounts = pgTable("root_accounts", {
+  id: text("id").primaryKey(),
+  email: text("email").notNull(),
+  passwordHash: text("password_hash"),
+  bootstrapTokenHash: text("bootstrap_token_hash"),
+  bootstrapExpiresAt: ts("bootstrap_expires_at"),
+  totpSecretEnc: text("totp_secret_enc"),
+  totpConfirmedAt: ts("totp_confirmed_at"),
+  /** last accepted TOTP time-step — blocks code replay */
+  totpLastCounter: integer("totp_last_counter"),
+  failedAttempts: integer("failed_attempts").notNull().default(0),
+  lockedUntil: ts("locked_until"),
+  lastLoginAt: ts("last_login_at"),
+  createdAt: createdAt(),
+});
+
+/** ADR 0014 — only sha256(token) is stored; the raw token lives in the cookie. */
+export const sessions = pgTable(
+  "sessions",
+  {
+    id: text("id").primaryKey(),
+    tokenHash: text("token_hash").notNull(),
+    kind: text("kind").$type<SessionKind>().notNull(),
+    scope: text("scope").$type<SessionScope>().notNull().default("full"),
+    userId: text("user_id").references(() => users.id, { onDelete: "cascade" }),
+    rootId: text("root_id").references(() => rootAccounts.id, { onDelete: "cascade" }),
+    /** AES-256-GCM encrypted IdP tokens (user sessions only) */
+    idpRefreshTokenEnc: text("idp_refresh_token_enc"),
+    idpIdTokenEnc: text("idp_id_token_enc"),
+    idpRefreshedAt: ts("idp_refreshed_at"),
+    expiresAt: ts("expires_at").notNull(),
+    idleExpiresAt: ts("idle_expires_at").notNull(),
+    lastSeenAt: ts("last_seen_at").notNull().defaultNow(),
+    revokedAt: ts("revoked_at"),
+    ip: text("ip"),
+    userAgent: text("user_agent"),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex("sessions_token_hash_uq").on(t.tokenHash),
+    index("sessions_user_idx").on(t.userId),
+  ],
+);
+
+/**
+ * Personal access tokens (ADR 0034): an API or MCP client acts as the user, with the user's own
+ * access on every board. Only a hash is stored; the token is shown once when it is made.
+ */
+export const apiTokens = pgTable(
+  "api_tokens",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    tokenHash: text("token_hash").notNull(),
+    /** "read": look only · "write": also draw, edit and upload */
+    scope: text("scope").$type<"read" | "write">().notNull(),
+    /** the first characters, so people can tell their tokens apart */
+    prefix: text("prefix").notNull(),
+    expiresAt: ts("expires_at").notNull(),
+    lastUsedAt: ts("last_used_at"),
+    revokedAt: ts("revoked_at"),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex("api_tokens_hash_uq").on(t.tokenHash),
+    index("api_tokens_user_idx").on(t.userId),
+  ],
+);
+
+export const spaces = pgTable(
+  "spaces",
+  {
+    id: text("id").primaryKey(),
+    type: text("type").$type<SpaceType>().notNull(),
+    name: text("name").notNull(),
+    ownerUserId: text("owner_user_id").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    deletedAt: ts("deleted_at"),
+  },
+  (t) => [
+    // one personal space per user (spec 04 §6.1)
+    uniqueIndex("spaces_one_personal_per_user_uq")
+      .on(t.ownerUserId)
+      .where(sql`${t.type} = 'personal'`),
+  ],
+);
+
+export const spaceMembers = pgTable(
+  "space_members",
+  {
+    spaceId: text("space_id")
+      .notNull()
+      .references(() => spaces.id, { onDelete: "cascade" }),
+    principalType: text("principal_type").$type<PrincipalType>().notNull(),
+    principalId: text("principal_id").notNull(),
+    role: text("role").$type<SpaceRole>().notNull(),
+    source: text("source").$type<"manual" | "idp">().notNull().default("manual"),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.spaceId, t.principalType, t.principalId] }),
+    index("space_members_principal_idx").on(t.principalType, t.principalId),
+  ],
+);
+
+export const auditLogs = pgTable(
+  "audit_logs",
+  {
+    id: text("id").primaryKey(),
+    actorType: text("actor_type").$type<ActorType>().notNull(),
+    actorId: text("actor_id"),
+    action: text("action").notNull(),
+    targetType: text("target_type"),
+    targetId: text("target_id"),
+    metadata: jsonb("metadata").$type<Record<string, unknown>>().notNull().default({}),
+    ip: text("ip"),
+    createdAt: createdAt(),
+  },
+  (t) => [index("audit_logs_created_idx").on(t.createdAt)],
+);
+
+// ── Phase 1: folders, boards, files (spec 04 §8, PLAN §3) ──
+
+/** Folders inside a space. Nested via parentId. */
+export const collections = pgTable(
+  "collections",
+  {
+    id: text("id").primaryKey(),
+    spaceId: text("space_id")
+      .notNull()
+      .references(() => spaces.id, { onDelete: "cascade" }),
+    parentId: text("parent_id"),
+    name: text("name").notNull(),
+    createdBy: text("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    deletedAt: ts("deleted_at"),
+  },
+  (t) => [index("collections_space_parent_idx").on(t.spaceId, t.parentId)],
+);
+
+export type SceneData = {
+  /** Excalidraw elements (non-deleted) */
+  elements: unknown[];
+  /** persisted subset of Excalidraw appState */
+  appState: Record<string, unknown>;
+  /** recently deleted elements, so a late save cannot bring them back (ADR 0031) */
+  tombstones?: { id: string; version: number; versionNonce: number; at: number }[];
+};
+
+/** A board. `version` gives optimistic concurrency until realtime arrives (Phase 2). */
+export const scenes = pgTable(
+  "scenes",
+  {
+    id: text("id").primaryKey(),
+    spaceId: text("space_id")
+      .notNull()
+      .references(() => spaces.id, { onDelete: "cascade" }),
+    collectionId: text("collection_id").references(() => collections.id, { onDelete: "set null" }),
+    title: text("title").notNull(),
+    data: jsonb("data").$type<SceneData>().notNull().default({ elements: [], appState: {} }),
+    version: integer("version").notNull().default(1),
+    thumbnailKey: text("thumbnail_key"),
+    /** what each note color means on this board, e.g. { red: "Blocker" } (P1.16) */
+    noteLegend: jsonb("note_legend").$type<Record<string, string>>().notNull().default({}),
+    /** everyone signed in (not guests) gets this role (spec 04 §6.3 "General access") */
+    generalAccess: text("general_access").$type<GeneralAccess>().notNull().default("restricted"),
+    createdBy: text("created_by").references(() => users.id, { onDelete: "set null" }),
+    updatedBy: text("updated_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    updatedAt: ts("updated_at").notNull().defaultNow(),
+    deletedAt: ts("deleted_at"),
+  },
+  (t) => [
+    index("scenes_space_collection_idx").on(t.spaceId, t.collectionId),
+    index("scenes_title_idx").on(sql`lower(${t.title})`),
+  ],
+);
+
+/** Binary files referenced by image elements. `id` is Excalidraw's fileId (content hash). */
+export const sceneFiles = pgTable(
+  "scene_files",
+  {
+    sceneId: text("scene_id")
+      .notNull()
+      .references(() => scenes.id, { onDelete: "cascade" }),
+    id: text("id").notNull(),
+    mimeType: text("mime_type").notNull(),
+    size: integer("size").notNull(),
+    storageKey: text("storage_key").notNull(),
+    createdBy: text("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.sceneId, t.id] })],
+);
+
+/**
+ * Markdown notes on a board, each linked to zero or more of its elements (P1.13, ADR 0027).
+ * Kept out of the scene JSON: notes are read and edited on their own, and later get comments,
+ * mentions and search. Same access as the board.
+ */
+export const sceneNotes = pgTable(
+  "scene_notes",
+  {
+    id: text("id").primaryKey(),
+    sceneId: text("scene_id")
+      .notNull()
+      .references(() => scenes.id, { onDelete: "cascade" }),
+    body: text("body").notNull(),
+    /** Excalidraw element ids; links to deleted elements are kept and shown as missing */
+    elementIds: jsonb("element_ids").$type<string[]>().notNull().default([]),
+    /** Notes v2 (P1.16): writing direction, a palette color key (null = default), labels */
+    dir: text("dir").$type<"auto" | "ltr" | "rtl">().notNull().default("auto"),
+    color: text("color"),
+    labels: jsonb("labels").$type<string[]>().notNull().default([]),
+    createdBy: text("created_by").references(() => users.id, { onDelete: "set null" }),
+    updatedBy: text("updated_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    updatedAt: ts("updated_at").notNull().defaultNow(),
+  },
+  (t) => [index("scene_notes_scene_idx").on(t.sceneId, t.createdAt)],
+);
+
+// ── Phase 2: groups and sharing (spec 04 §6.2–6.5, ADR 0030) ──
+
+export type GroupSource = "idp" | "local";
+export type GeneralAccess = "restricted" | "viewer" | "commenter" | "editor";
+
+/**
+ * People grouped to share with. IdP groups mirror the `groups` claim (externalId = its value)
+ * and are never edited here; local groups are made by members (ADR 0019).
+ */
+export const groups = pgTable(
+  "groups",
+  {
+    id: text("id").primaryKey(),
+    source: text("source").$type<GroupSource>().notNull(),
+    externalId: text("external_id"),
+    name: text("name").notNull(),
+    description: text("description").notNull().default(""),
+    visibility: text("visibility").$type<"public" | "private">().notNull().default("public"),
+    createdBy: text("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    deletedAt: ts("deleted_at"),
+  },
+  (t) => [
+    uniqueIndex("groups_idp_external_uq").on(t.externalId).where(sql`${t.source} = 'idp'`),
+    index("groups_name_idx").on(sql`lower(${t.name})`),
+  ],
+);
+
+/** Members of a group: users, or (local groups only, one level) IdP groups. */
+export const groupMembers = pgTable(
+  "group_members",
+  {
+    groupId: text("group_id")
+      .notNull()
+      .references(() => groups.id, { onDelete: "cascade" }),
+    memberType: text("member_type").$type<PrincipalType>().notNull(),
+    memberId: text("member_id").notNull(),
+    role: text("role").$type<"manager" | "member">().notNull().default("member"),
+    source: text("source").$type<"manual" | "idp">().notNull().default("manual"),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.groupId, t.memberType, t.memberId] }),
+    index("group_members_member_idx").on(t.memberType, t.memberId),
+  ],
+);
+
+const shareColumns = {
+  principalType: text("principal_type").$type<PrincipalType>().notNull(),
+  principalId: text("principal_id").notNull(),
+  role: text("role").$type<SpaceRole>().notNull(),
+  grantedBy: text("granted_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: createdAt(),
+};
+
+/** A board shared with a person or a group. Shares made by opening a share link keep its id. */
+export const sceneShares = pgTable(
+  "scene_shares",
+  {
+    sceneId: text("scene_id")
+      .notNull()
+      .references(() => scenes.id, { onDelete: "cascade" }),
+    ...shareColumns,
+    linkId: text("link_id"),
+    expiresAt: ts("expires_at"),
+  },
+  (t) => [
+    primaryKey({ columns: [t.sceneId, t.principalType, t.principalId] }),
+    index("scene_shares_principal_idx").on(t.principalType, t.principalId),
+    index("scene_shares_link_idx").on(t.linkId),
+  ],
+);
+
+/** A folder shared with a person or a group: inherited by everything inside it. */
+export const collectionShares = pgTable(
+  "collection_shares",
+  {
+    collectionId: text("collection_id")
+      .notNull()
+      .references(() => collections.id, { onDelete: "cascade" }),
+    ...shareColumns,
+  },
+  (t) => [
+    primaryKey({ columns: [t.collectionId, t.principalType, t.principalId] }),
+    index("collection_shares_principal_idx").on(t.principalType, t.principalId),
+  ],
+);
+
+/** Share links (spec 04 §6.5): signed-in people only; only the token's hash is stored. */
+export const shareLinks = pgTable(
+  "share_links",
+  {
+    id: text("id").primaryKey(),
+    sceneId: text("scene_id")
+      .notNull()
+      .references(() => scenes.id, { onDelete: "cascade" }),
+    tokenHash: text("token_hash").notNull(),
+    role: text("role").$type<SpaceRole>().notNull(),
+    expiresAt: ts("expires_at").notNull(),
+    createdBy: text("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    revokedAt: ts("revoked_at"),
+  },
+  (t) => [
+    uniqueIndex("share_links_token_uq").on(t.tokenHash),
+    index("share_links_scene_idx").on(t.sceneId),
+  ],
+);

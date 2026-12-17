@@ -1,0 +1,92 @@
+{{- if .Values.seaweedfs.enabled }}
+{{- $full := include "sabbora.fullname" . -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $full }}-seaweedfs
+  labels:
+    {{- include "sabbora.labels" . | nindent 4 }}
+data:
+  entrypoint.sh: |
+    {{- .Files.Get "files/seaweedfs-entrypoint.sh" | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $full }}-seaweedfs
+  labels:
+    {{- include "sabbora.labels" . | nindent 4 }}
+    app.kubernetes.io/component: seaweedfs
+spec:
+  serviceName: {{ $full }}-seaweedfs
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "sabbora.selector" (list . "seaweedfs") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "sabbora.labels" . | nindent 8 }}
+        app.kubernetes.io/component: seaweedfs
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: seaweedfs
+          image: {{ .Values.seaweedfs.image }}
+          command: ["/bin/sh", "/sabbora/entrypoint.sh"]
+          env:
+            - name: S3_ACCESS_KEY
+              valueFrom:
+                secretKeyRef: { name: {{ include "sabbora.secretName" . }}, key: S3_ACCESS_KEY }
+            - name: S3_SECRET_KEY
+              valueFrom:
+                secretKeyRef: { name: {{ include "sabbora.secretName" . }}, key: S3_SECRET_KEY }
+          ports:
+            - { name: s3, containerPort: 8333 }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+          readinessProbe:
+            tcpSocket: { port: s3 }
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket: { port: s3 }
+            initialDelaySeconds: 20
+            periodSeconds: 20
+          volumeMounts:
+            - { name: data, mountPath: /data }
+            - { name: script, mountPath: /sabbora }
+          resources:
+            {{- toYaml .Values.seaweedfs.resources | nindent 12 }}
+      volumes:
+        - name: script
+          configMap: { name: {{ $full }}-seaweedfs }
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- with .Values.seaweedfs.storageClass }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.seaweedfs.storage }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}-seaweedfs
+  labels:
+    {{- include "sabbora.labels" . | nindent 4 }}
+spec:
+  selector:
+    {{- include "sabbora.selector" (list . "seaweedfs") | nindent 4 }}
+  ports:
+    - { name: s3, port: 8333, targetPort: s3 }
+{{- end }}

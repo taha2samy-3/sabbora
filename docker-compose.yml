@@ -1,0 +1,210 @@
+# Sabbora — docker compose (spec 05, ADR 0004)
+# Profiles:  (none) core infra · app = web container · idp = Keycloak · dev = mailpit
+# Dev machines also load docker-compose.dev.yml via COMPOSE_FILE in .env.
+name: sabbora
+
+x-app: &app
+  env_file: .env
+  environment:
+    DATABASE_URL: postgres://sabbora:${POSTGRES_PASSWORD}@postgres:5432/sabbora
+    REDIS_URL: redis://valkey:6379
+    S3_ENDPOINT: http://seaweedfs:8333
+    KROKI_URL: http://kroki:8000
+    NODE_ENV: production
+  restart: unless-stopped
+  networks: [internal, egress]
+
+services:
+  # ── entry point ────────────────────────────────────────────
+  proxy:
+    image: caddy:2.11-alpine
+    ports:
+      - "${HTTP_PORT:-80}:${HTTP_PORT:-80}"
+    environment:
+      HTTP_PORT: ${HTTP_PORT:-80}
+      # dev: plain HTTP on HTTP_PORT; prod: set CADDY_SITE=your.domain for automatic HTTPS
+      CADDY_SITE: ${CADDY_SITE:-http://:${HTTP_PORT:-80}}
+      WEB_UPSTREAM: ${WEB_UPSTREAM:-web:3000}
+      REALTIME_UPSTREAM: ${REALTIME_UPSTREAM:-realtime:3002}
+    volumes:
+      - ./infra/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      public: {}
+      internal:
+        # containers reach the public URL through Caddy too (ADR 0012)
+        aliases: ["${APP_DOMAIN:-sabbora.localhost}"]
+    restart: unless-stopped
+
+  # ── app ────────────────────────────────────────────────────
+  migrate:
+    <<: *app
+    profiles: [app]
+    image: sabbora-tools:${APP_VERSION:-latest}
+    build: { context: ., dockerfile: apps/web/Dockerfile, target: tools }
+    command: ["node", "packages/db/src/migrate.ts"]
+    restart: "no"
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  web:
+    <<: *app
+    profiles: [app]
+    image: sabbora-web:${APP_VERSION:-latest}
+    build: { context: ., dockerfile: apps/web/Dockerfile, target: web }
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      seaweedfs: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+
+  # boards live: edits, cursors, presence (ADR 0031)
+  realtime:
+    <<: *app
+    profiles: [app]
+    image: sabbora-realtime:${APP_VERSION:-latest}
+    build: { context: ., dockerfile: apps/realtime/Dockerfile }
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      valkey: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3002/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+
+  # ── data ───────────────────────────────────────────────────
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: sabbora
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run mise run setup}
+      POSTGRES_DB: sabbora
+      KEYCLOAK_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD:-}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - ./infra/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sabbora -d sabbora"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks: [internal]
+    restart: unless-stopped
+
+  valkey:
+    image: valkey/valkey:9.2-alpine
+    command: ["valkey-server", "--appendonly", "yes"]
+    volumes: [valkey_data:/data]
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks: [internal]
+    restart: unless-stopped
+
+  # S3-compatible object storage for images & thumbnails (ADR 0020)
+  seaweedfs:
+    image: chrislusf/seaweedfs:4.58
+    entrypoint: ["/bin/sh", "/sabbora-entrypoint.sh"]
+    environment:
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:?run mise run setup}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:?run mise run setup}
+    volumes:
+      - ./infra/seaweedfs/entrypoint.sh:/sabbora-entrypoint.sh:ro
+      - seaweed_data:/data
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "wget -q -O /dev/null http://127.0.0.1:9333/cluster/status && nc -z 127.0.0.1 8333",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 10s
+    networks: [internal]
+    restart: unless-stopped
+
+  # ── diagrams ───────────────────────────────────────────────
+  # PlantUML (and later more engines) rendered on our own server: board text never goes to
+  # kroki.io or plantuml.com (spec 03 §6, ADR 0028). Internal network only, no internet;
+  # safe mode "secure" refuses !include of files and URLs. Pinned by digest (no version tag).
+  kroki:
+    image: yuzutech/kroki@sha256:9aba2e09c41bffffe211550d361f94f8e040ed0bfdb39e23658a079ded563fc8
+    environment:
+      KROKI_SAFE_MODE: secure
+      KROKI_MAX_URI_LENGTH: "65536"
+      JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=60"
+    mem_limit: 768m
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8000/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 20
+      start_period: 15s
+    networks: [internal]
+    restart: unless-stopped
+
+  # ── identity (dev IdP / SAML-LDAP broker) ──────────────────
+  keycloak:
+    profiles: [idp]
+    image: quay.io/keycloak/keycloak:26.8.3
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak
+      KC_DB_USERNAME: keycloak
+      KC_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD}
+      KC_HTTP_RELATIVE_PATH: /idp
+      KC_HOSTNAME: ${APP_URL}/idp
+      KC_PROXY_HEADERS: xforwarded
+      KC_HEALTH_ENABLED: "true"
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN:-admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD}
+      JAVA_OPTS_KC_HEAP: "-XX:InitialRAMPercentage=10 -XX:MaxRAMPercentage=40"
+      # substituted into the realm file on import
+      APP_URL: ${APP_URL}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET}
+    volumes:
+      - ./infra/keycloak/realms:/opt/keycloak/data/import:ro
+    mem_limit: 1g
+    healthcheck:
+      # management interface (port 9000) serves /idp/health/ready; the image has no curl
+      test:
+        [
+          "CMD-SHELL",
+          "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /idp/health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && grep -q '\"UP\"' <&3",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    depends_on:
+      postgres: { condition: service_healthy }
+    networks: [internal]
+    restart: unless-stopped
+
+  # ── dev helpers ────────────────────────────────────────────
+  mailpit:
+    profiles: [dev]
+    image: axllent/mailpit:latest
+    networks: [internal]
+    restart: unless-stopped
+
+networks:
+  internal: { internal: true } # no internet: data stores, keycloak
+  egress: {} # app containers (reach external IdPs)
+  public: {} # proxy only
+
+volumes:
+  pg_data: {}
+  valkey_data: {}
+  seaweed_data: {}
+  caddy_data: {}

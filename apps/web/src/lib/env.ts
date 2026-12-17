@@ -1,0 +1,99 @@
+// Validated server configuration (spec 04 §10). Parsed lazily so `next build` works without secrets.
+import { z } from "zod";
+
+const csv = z
+  .string()
+  .default("")
+  .transform((s) =>
+    s
+      .split(",")
+      .map((x) => x.trim())
+      .filter(Boolean),
+  );
+const bool = (def: boolean) =>
+  z
+    .string()
+    .optional()
+    .transform((v) => (v === undefined || v === "" ? def : ["1", "true", "yes", "on"].includes(v)));
+const secret = (min: number) =>
+  z
+    .string()
+    .min(min)
+    .refine(
+      (v) => !v.includes("CHANGE_ME"),
+      "still has the CHANGE_ME placeholder — run mise run setup",
+    );
+
+const schema = z.object({
+  APP_URL: z.url().transform((u) => u.replace(/\/+$/, "")),
+  APP_SECRET: secret(32),
+  APP_ENCRYPTION_KEY: secret(1).refine(
+    (v) => Buffer.from(v, "base64").length === 32,
+    "must be 32 random bytes, base64 encoded (openssl rand -base64 32)",
+  ),
+  DATABASE_URL: z.string().min(1),
+
+  OIDC_ISSUER: z.url(),
+  OIDC_CLIENT_ID: z.string().min(1),
+  OIDC_CLIENT_SECRET: secret(1),
+  OIDC_SCOPES: z.string().default("openid profile email offline_access"),
+  OIDC_GROUPS_CLAIM: z.string().default("groups"),
+  OIDC_ADMIN_GROUPS: csv,
+  OIDC_ALLOWED_GROUPS: csv,
+  /** allow an http:// issuer outside *.localhost (never in production) */
+  OIDC_ALLOW_INSECURE: bool(false),
+
+  S3_ENDPOINT: z.url(),
+  S3_REGION: z.string().default("us-east-1"),
+  S3_BUCKET: z.string().min(1).default("sabbora"),
+  S3_ACCESS_KEY: secret(1),
+  S3_SECRET_KEY: secret(1),
+
+  /** Valkey/Redis: caches and shared counters. Empty = in-memory fallbacks (one instance only). */
+  REDIS_URL: z.union([z.url(), z.literal("")]).default(""),
+
+  /** Kroki (diagram engines on our own server, ADR 0028). Empty = server engines are off. */
+  KROKI_URL: z
+    .union([z.url(), z.literal("")])
+    .default("")
+    .transform((u) => u.replace(/\/+$/, "")),
+
+  /** the most "everyone in the company" and share links may give (spec 04 §6.3) */
+  MAX_LINK_ROLE: z.enum(["viewer", "commenter", "editor"]).default("commenter"),
+  /** share links last at most this many days (spec 04 §6.5) */
+  SHARE_LINK_MAX_DAYS: z.coerce.number().int().min(1).max(365).default(30),
+  /** sharing with guests (instance policy, spec 04 §6.3) */
+  ALLOW_SHARE_WITH_GUESTS: bool(false),
+  /** members may create local groups (ADR 0019) */
+  ALLOW_MEMBER_CREATE_GROUPS: bool(true),
+
+  /** personal access tokens for the MCP server (ADR 0034): longest life a token may have */
+  API_TOKEN_MAX_DAYS: z.coerce.number().int().min(1).max(365).default(90),
+
+  /** Microsoft Teams tabs (P2.7, ADR 0033): lets Teams frame the app; needs an https APP_URL */
+  TEAMS_ENABLED: bool(false),
+  /** the Teams app id (a GUID) that `mise run teams:package` writes into the manifest */
+  TEAMS_APP_ID: z.union([z.uuid(), z.literal("")]).default(""),
+
+  ROOT_EMAIL: z.email(),
+  ROOT_PASSWORD: z.string().default(""),
+  ROOT_LOGIN_ENABLED: bool(true),
+  ROOT_ALLOWED_IPS: csv,
+});
+
+export type Env = z.infer<typeof schema>;
+
+let cached: Env | undefined;
+
+export function getEnv(): Env {
+  if (cached) return cached;
+  const parsed = schema.safeParse(process.env);
+  if (!parsed.success) {
+    const issues = parsed.error.issues.map((i) => `  - ${i.path.join(".")}: ${i.message}`);
+    throw new Error(`Invalid Sabbora configuration:\n${issues.join("\n")}`);
+  }
+  cached = parsed.data;
+  return cached;
+}
+
+export const isSecureUrl = (url: string) => url.startsWith("https://");

@@ -1,0 +1,51 @@
+{
+  "name": "@sabbora/web",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node scripts/copy-excalidraw-assets.mjs && next dev --port 3000",
+    "build": "node scripts/copy-excalidraw-assets.mjs && next build",
+    "start": "next start --port 3000",
+    "typecheck": "next typegen && tsc --noEmit",
+    "test": "vitest run",
+    "cli": "node src/cli.ts"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "3.1191.0",
+    "@excalidraw/excalidraw": "0.18.1",
+    "@excalidraw/mermaid-to-excalidraw": "2.2.2",
+    "@fontsource/ibm-plex-sans-arabic": "5.3.1",
+    "@fontsource/marhey": "5.3.1",
+    "@microsoft/teams-js": "^2.60.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@node-rs/argon2": "2.2.2",
+    "@sabbora/db": "workspace:*",
+    "@sabbora/rich-blocks": "workspace:*",
+    "@sabbora/shared": "workspace:*",
+    "drizzle-orm": "0.45.4",
+    "fractional-indexing": "^3.2.0",
+    "ipaddr.js": "^2.5.0",
+    "lucide-react": "^1.92.0",
+    "next": "16.5.2",
+    "openid-client": "6.9.1",
+    "otpauth": "9.6.0",
+    "qrcode": "^1.5.4",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "redis": "6.4.0",
+    "server-only": "^0.0.1",
+    "socket.io-client": "^4.8.4",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.0",
+    "@tailwindcss/postcss": "4.3.5",
+    "@types/node": "^24.19.5",
+    "@types/qrcode": "^1.5.6",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "tailwindcss": "4.3.5",
+    "vitest": "5.1.2"
+  }
+}

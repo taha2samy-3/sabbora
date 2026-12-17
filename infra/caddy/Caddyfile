@@ -1,0 +1,23 @@
+# Sabbora reverse proxy (spec 05 §3, ADR 0012)
+# Dev:  CADDY_SITE empty  -> plain HTTP on :HTTP_PORT
+# Prod: CADDY_SITE=whiteboard.acme.com -> automatic HTTPS
+{
+	admin off
+}
+
+{$CADDY_SITE} {
+	encode zstd gzip
+
+	handle /idp* {
+		reverse_proxy keycloak:8080
+	}
+
+	# realtime boards (Socket.IO over WebSocket, ADR 0031)
+	handle /socket.io/* {
+		reverse_proxy {$REALTIME_UPSTREAM}
+	}
+
+	handle {
+		reverse_proxy {$WEB_UPSTREAM}
+	}
+}

@@ -1,0 +1,29 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- $ := . -}}
+{{- $full := include "sabbora.fullname" . -}}
+{{/* data stores and Kroki: only Sabbora's own pods may connect (as the compose "internal" network) */}}
+{{- range $component, $port := dict "postgresql" 5432 "valkey" 6379 "seaweedfs" 8333 "kroki" 8000 }}
+{{- if (index $.Values $component).enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $full }}-{{ $component }}
+  labels:
+    {{- include "sabbora.labels" $ | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "sabbora.selector" (list $ $component) | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: {{ $.Release.Name }}
+              app.kubernetes.io/name: {{ $.Chart.Name }}
+      ports:
+        - { port: {{ $port }}, protocol: TCP }
+{{- end }}
+{{- end }}
+{{- end }}

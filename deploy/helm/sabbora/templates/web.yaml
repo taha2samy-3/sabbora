@@ -1,0 +1,102 @@
+{{- $full := include "sabbora.fullname" . -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $full }}-web
+  labels:
+    {{- include "sabbora.labels" . | nindent 4 }}
+    app.kubernetes.io/component: web
+spec:
+  replicas: {{ .Values.web.replicas }}
+  selector:
+    matchLabels:
+      {{- include "sabbora.selector" (list . "web") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "sabbora.labels" . | nindent 8 }}
+        app.kubernetes.io/component: web
+      annotations:
+        # a changed setting or secret rolls the pods
+        checksum/env: {{ include "sabbora.env" . | sha256sum }}
+        {{- with .Values.web.podAnnotations }}{{ toYaml . | nindent 8 }}{{ end }}
+    spec:
+      serviceAccountName: {{ include "sabbora.serviceAccountName" . }}
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{ toYaml . | nindent 8 }}
+      {{- end }}
+      {{- include "sabbora.podSecurity" . | nindent 6 }}
+      initContainers:
+        # migrations first: the app sets up the root account when it starts (ADR 0035)
+        - name: migrate
+          image: {{ include "sabbora.image" (list . "tools") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["node", "packages/db/src/migrate.ts"]
+          env:
+            {{- include "sabbora.env" . | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          resources:
+            {{- toYaml .Values.migrate.resources | nindent 12 }}
+      containers:
+        - name: web
+          image: {{ include "sabbora.image" (list . "web") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - { name: http, containerPort: 3000 }
+          env:
+            {{- include "sabbora.env" . | nindent 12 }}
+            - name: HOSTNAME
+              value: "0.0.0.0"
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          startupProbe:
+            httpGet: { path: /api/health, port: http }
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: { path: /api/health, port: http }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /api/health, port: http }
+            periodSeconds: 20
+            failureThreshold: 6
+          resources:
+            {{- toYaml .Values.web.resources | nindent 12 }}
+      {{- with .Values.web.nodeSelector }}
+      nodeSelector: {{ toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.web.tolerations }}
+      tolerations: {{ toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.web.affinity }}
+      affinity: {{ toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}-web
+  labels:
+    {{- include "sabbora.labels" . | nindent 4 }}
+    app.kubernetes.io/component: web
+spec:
+  selector:
+    {{- include "sabbora.selector" (list . "web") | nindent 4 }}
+  ports:
+    - { name: http, port: 3000, targetPort: http }
+{{- if gt (int .Values.web.replicas) 1 }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $full }}-web
+  labels:
+    {{- include "sabbora.labels" . | nindent 4 }}
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      {{- include "sabbora.selector" (list . "web") | nindent 6 }}
+{{- end }}

@@ -1,0 +1,131 @@
+# Sabbora — tools & tasks (ADR 0007)
+[tools]
+node = "24"
+pnpm = "12.29.0"
+
+[env]
+_.file = { path = ".env", redact = false }
+COMPOSE_PROJECT_NAME = "sabbora"
+
+[settings]
+experimental = false
+
+# ---------- setup ----------
+[tasks.setup]
+description = "First-time setup: generate .env, install deps"
+run = [
+  "bash scripts/init-env.sh",
+  "pnpm install",
+]
+
+[tasks.install]
+description = "Install JS dependencies"
+run = "pnpm install"
+
+# ---------- infra (docker compose) ----------
+[tasks.up]
+description = "Start infra (postgres, valkey, minio, caddy, keycloak, mailpit)"
+run = "docker compose --profile dev --profile idp up -d --wait"
+
+[tasks."up:all"]
+description = "Start everything including the web app container (stop `mise run dev` first)"
+env = { WEB_UPSTREAM = "web:3000", REALTIME_UPSTREAM = "realtime:3002" }
+run = "docker compose --profile dev --profile idp --profile app up -d --build --wait"
+
+[tasks.down]
+description = "Stop all containers (keeps data)"
+run = "docker compose --profile dev --profile idp --profile app --profile diagrams down"
+
+[tasks.ps]
+description = "Show container status"
+run = "docker compose --profile dev --profile idp --profile app ps"
+
+[tasks.logs]
+description = "Follow logs (optionally: mise run logs -- <service>)"
+run = "docker compose --profile dev --profile idp --profile app logs -f --tail=100"
+
+[tasks."reset:data"]
+description = "DANGER: stop containers and delete all local data volumes"
+confirm = "This deletes all local Sabbora data (DB, files, Keycloak). Continue?"
+run = "docker compose --profile dev --profile idp --profile app --profile diagrams down -v"
+
+# ---------- database ----------
+[tasks."db:generate"]
+description = "Generate a SQL migration from the Drizzle schema"
+run = "pnpm --filter @sabbora/db generate"
+
+[tasks."db:migrate"]
+description = "Apply DB migrations"
+run = "pnpm --filter @sabbora/db migrate"
+
+[tasks."db:studio"]
+description = "Open Drizzle Studio"
+run = "pnpm --filter @sabbora/db studio"
+
+# ---------- app ----------
+[tasks.dev]
+description = "Run the web app and the realtime server on the host (infra must be up: mise run up)"
+depends = ["db:migrate"]
+run = "pnpm --parallel --filter @sabbora/web --filter @sabbora/realtime dev"
+
+[tasks.build]
+description = "Build all packages"
+run = "pnpm turbo build"
+
+[tasks."root:reset"]
+description = "Reset the root account password/TOTP (prints a new setup link)"
+run = "pnpm --filter @sabbora/web cli root:reset"
+
+[tasks."root:reset:container"]
+description = "Same as root:reset, but inside the compose stack (production installs)"
+run = "docker compose --profile app run --rm migrate node apps/web/src/cli.ts root:reset"
+
+# ---------- smoke tests (need: mise run up + the web app) ----------
+[tasks."smoke:oidc"]
+description = "Full OIDC login/logout against the dev Keycloak (bob + alice)"
+dir = "apps/web"
+run = ["node scripts/smoke/oidc-login.ts bob", "node scripts/smoke/oidc-login.ts alice"]
+
+[tasks."smoke:root"]
+description = "Root bootstrap → password → TOTP → login (RESETS the root account; dev only)"
+dir = "apps/web"
+run = "node scripts/smoke/root-login.ts"
+
+[tasks.e2e]
+description = "Browser e2e tests (Playwright; uses system Chrome locally)"
+dir = "apps/web"
+env = { PW_CHANNEL = "chrome" }
+run = "pnpm exec playwright test"
+
+[tasks.smoke]
+description = "All smoke tests"
+depends = ["smoke:oidc", "smoke:root"]
+
+[tasks."helm:check"]
+description = "Lint and render the Helm chart (never talks to a cluster; ADR 0035)"
+run = "bash deploy/helm/check.sh"
+
+[tasks."teams:package"]
+description = "Build the Microsoft Teams app package (manifest + icons + zip) into dist/teams (ADR 0033)"
+run = "node apps/web/scripts/teams-package.ts dist/teams"
+
+# ---------- quality ----------
+[tasks.lint]
+description = "Lint & format check (Biome)"
+run = "pnpm biome check ."
+
+[tasks.format]
+description = "Format & autofix (Biome)"
+run = "pnpm biome check --write ."
+
+[tasks.typecheck]
+description = "Typecheck all packages"
+run = "pnpm turbo typecheck"
+
+[tasks.test]
+description = "Run unit tests"
+run = "pnpm turbo test"
+
+[tasks.check]
+description = "Everything CI runs: lint + typecheck + test"
+depends = ["lint", "typecheck", "test"]

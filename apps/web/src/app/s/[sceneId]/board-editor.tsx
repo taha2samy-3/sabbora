@@ -1,0 +1,647 @@
+"use client";
+// The board editor (P1.2–P1.4): Excalidraw + autosave + image files + thumbnails.
+import "@excalidraw/excalidraw/index.css";
+import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
+import { setDiagramEndpoint } from "@sabbora/rich-blocks/diagram";
+import { registerArabicFonts } from "@sabbora/rich-blocks/fonts";
+import type { Role } from "@sabbora/shared";
+import {
+  ArrowLeft,
+  ChevronRight,
+  CloudCheck,
+  Eye,
+  Loader2,
+  Pencil,
+  Share2,
+  StickyNote,
+  TriangleAlert,
+} from "lucide-react";
+import dynamic from "next/dynamic";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { boardLink, parseBoardLink } from "../../../lib/board-links.ts";
+import { useTheme } from "../../../lib/theme.ts";
+import { ShareButton } from "../../share/share-dialog.tsx";
+import { renameBoard } from "../../spaces/actions.ts";
+import { button, initials } from "../../ui.tsx";
+import { goToElement } from "./board-links.ts";
+import { ConnectionPoints } from "./connection-points.tsx";
+import { useLive } from "./live.ts";
+import { MarkdownBlocks } from "./markdown/markdown-blocks.tsx";
+import { Minimap } from "./minimap.tsx";
+import { NotesPanel } from "./notes/notes-panel.tsx";
+import { smoothZoom } from "./smooth-zoom.ts";
+
+// fonts are served by us, never from a CDN (ADR 0022); Arabic glyphs come from our font (ADR 0025)
+if (typeof window !== "undefined") {
+  (window as unknown as { EXCALIDRAW_ASSET_PATH: string }).EXCALIDRAW_ASSET_PATH = "/excalidraw/";
+  registerArabicFonts();
+  // PlantUML fences render on our Kroki through this board's API (ADR 0028)
+  setDiagramEndpoint(() => {
+    const id = location.pathname.match(/^\/s\/([^/?#]+)/)?.[1];
+    return id ? `/api/scenes/${id}/diagrams` : undefined;
+  });
+}
+
+const Excalidraw = dynamic(async () => (await import("@excalidraw/excalidraw")).Excalidraw, {
+  ssr: false,
+  loading: () => (
+    <div className="flex h-full items-center justify-center text-sm text-stone-500">
+      Loading editor…
+    </div>
+  ),
+});
+
+type ExcalidrawModule = typeof import("@excalidraw/excalidraw");
+type Status = "saved" | "unsaved" | "saving" | "error" | "conflict" | "readonly";
+
+type Props = {
+  sceneId: string;
+  title: string;
+  version: number;
+  elements: unknown[];
+  appState: Record<string, unknown>;
+  fileIds: string[];
+  canShare: boolean;
+  role: Role;
+  backHref: string;
+  /** where the board lives (space, folders), or "Shared with me" */
+  crumbs: { label: string; href: string }[];
+  userName: string;
+  /** ?el= on the URL: the object to bring into view once the board is loaded (P2.6) */
+  focusElementId?: string | null;
+};
+
+const SAVE_DEBOUNCE_MS = 1200;
+const SAVE_MAX_WAIT_MS = 8000;
+const THUMBNAIL_EVERY_MS = 15_000;
+
+const blobToDataURL = (blob: Blob) =>
+  new Promise<string>((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(r.result as string);
+    r.onerror = () => reject(r.error);
+    r.readAsDataURL(blob);
+  });
+
+export function BoardEditor(props: Props) {
+  const { sceneId } = props;
+  // the role can change while the board is open (someone changed the sharing): ADR 0031
+  const [role, setRole] = useState<Role>(props.role);
+  const canEdit = role === "editor" || role === "owner";
+  const canComment = canEdit || role === "commenter";
+  const [removed, setRemoved] = useState<null | "access" | "signed-out">(null);
+  const apiRef = useRef<ExcalidrawImperativeAPI | null>(null);
+  const modRef = useRef<ExcalidrawModule | null>(null);
+  const versionRef = useRef(props.version);
+  const savedSigRef = useRef<string | null>(null);
+  const uploadedRef = useRef(new Set(props.fileIds));
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pressedRef = useRef(false); // a pointer is down on the board (drawing, dragging)
+  const saveAfterUpRef = useRef(false);
+  const firstDirtyAtRef = useRef<number | null>(null);
+  const savingRef = useRef(false);
+  const pendingRef = useRef(false);
+  const lastThumbRef = useRef(0);
+  const thumbStaleRef = useRef(false);
+  const stoppedRef = useRef(false);
+  const [status, setStatus] = useState<Status>(canEdit ? "saved" : "readonly");
+  const [title, setTitle] = useState(props.title);
+  const [editorApi, setEditorApi] = useState<ExcalidrawImperativeAPI | null>(null);
+  const [mod, setMod] = useState<ExcalidrawModule | null>(null);
+  const [notesOpen, setNotesOpen] = useState(false);
+  const [noteCount, setNoteCount] = useState(0);
+
+  // read once on mount; later prop changes must not reset the canvas
+  const [initialData] = useState(() => ({
+    elements: props.elements as never,
+    appState: { ...props.appState },
+    scrollToContent: true,
+  }));
+
+  useEffect(() => {
+    import("@excalidraw/excalidraw").then((m) => {
+      modRef.current = m;
+      setMod(m);
+    });
+  }, []);
+
+  /** board signature: element versions + persisted appState */
+  const signature = useCallback(
+    (elements: readonly unknown[], appState: Record<string, unknown>) => {
+      const m = modRef.current;
+      if (!m) return null;
+      return `${m.hashElementsVersion(elements as never)}|${appState.viewBackgroundColor}|${appState.gridSize}|${appState.gridModeEnabled}`;
+    },
+    [],
+  );
+
+  const uploadThumbnail = useCallback(async () => {
+    const api = apiRef.current;
+    const m = modRef.current;
+    if (!api || !m) return;
+    const elements = api.getSceneElements();
+    if (elements.length === 0) return;
+    lastThumbRef.current = Date.now();
+    thumbStaleRef.current = false;
+    const blob = await m.exportToBlob({
+      elements,
+      appState: { ...api.getAppState(), exportBackground: true },
+      files: api.getFiles(),
+      mimeType: "image/png",
+      maxWidthOrHeight: 480,
+    });
+    await fetch(`/api/scenes/${sceneId}/thumbnail`, {
+      method: "PUT",
+      body: blob,
+      headers: { "content-type": "image/png" },
+    });
+  }, [sceneId]);
+
+  /** Marks every element using `fileId` as deleted and shows the reason. */
+  const rejectImage = useCallback((fileId: string, reason: string) => {
+    const api = apiRef.current;
+    const m = modRef.current;
+    if (!api || !m) return;
+    api.updateScene({
+      elements: api
+        .getSceneElementsIncludingDeleted()
+        .map((e) =>
+          e.type === "image" && e.fileId === fileId ? m.newElementWith(e, { isDeleted: true }) : e,
+        ),
+      captureUpdate: m.CaptureUpdateAction.IMMEDIATELY,
+    });
+    api.setToast({ message: `Image not added: ${reason}`, closable: true, duration: 8000 });
+  }, []);
+
+  const save = useCallback(async () => {
+    const api = apiRef.current;
+    if (!api || stoppedRef.current) return;
+    // mid-drag, saving (and the thumbnail after it, which re-decodes every image) would stutter
+    // the drag: wait for the pointer to come up
+    if (pressedRef.current) {
+      saveAfterUpRef.current = true;
+      return;
+    }
+    if (savingRef.current) {
+      pendingRef.current = true;
+      return;
+    }
+    savingRef.current = true;
+    firstDirtyAtRef.current = null;
+    setStatus("saving");
+    try {
+      // upload images first, so the saved board never points at a missing file
+      const files = api.getFiles();
+      for (const el of api.getSceneElements()) {
+        if (el.type !== "image" || !el.fileId || uploadedRef.current.has(el.fileId)) continue;
+        const file = files[el.fileId];
+        if (!file) continue;
+        const blob = await (await fetch(file.dataURL)).blob();
+        const res = await fetch(`/api/scenes/${sceneId}/files/${encodeURIComponent(el.fileId)}`, {
+          method: "PUT",
+          body: blob,
+          headers: { "content-type": file.mimeType },
+        });
+        if (res.status === 413 || res.status === 415) {
+          // rejected for good (too big / unsafe SVG / wrong type): drop the image, tell the user, keep saving
+          const reason =
+            ((await res.json().catch(() => ({}))) as { error?: string }).error ?? "file rejected";
+          rejectImage(el.fileId, res.status === 413 ? "Image is too large (max 10 MB)" : reason);
+          continue;
+        }
+        if (!res.ok) throw new Error(`file upload failed (${res.status})`);
+        uploadedRef.current.add(el.fileId);
+      }
+
+      // re-read (rejected images are gone now); deleted ones too, so the server can merge
+      // this save with other editors' (ADR 0031)
+      const elements = api.getSceneElementsIncludingDeleted();
+      const appState = api.getAppState() as unknown as Record<string, unknown>;
+      const sig = signature(api.getSceneElementsIncludingDeleted(), appState);
+      const res = await fetch(`/api/scenes/${sceneId}`, {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ baseVersion: versionRef.current, elements, appState }),
+      });
+      if (res.status === 409) {
+        stoppedRef.current = true;
+        setStatus("conflict");
+        return;
+      }
+      if (!res.ok) throw new Error(`save failed (${res.status})`);
+      versionRef.current = (await res.json()).version;
+      savedSigRef.current = sig;
+      setStatus("saved");
+      if (Date.now() - lastThumbRef.current > THUMBNAIL_EVERY_MS) uploadThumbnail().catch(() => {});
+      else thumbStaleRef.current = true;
+    } catch (err) {
+      console.warn("[editor]", err);
+      setStatus("error");
+      timerRef.current = setTimeout(() => void save(), 5000); // retry
+    } finally {
+      savingRef.current = false;
+      if (pendingRef.current) {
+        pendingRef.current = false;
+        void save();
+      }
+    }
+  }, [sceneId, signature, uploadThumbnail, rejectImage]);
+
+  // one theme for the page and the canvas: Excalidraw's own toggle changes the app's
+  const { dark, setPref: setThemePref } = useTheme();
+  const themeRef = useRef<"light" | "dark">("light");
+  themeRef.current = dark ? "dark" : "light";
+
+  const onChange = useCallback(
+    (elements: readonly unknown[], appState: unknown) => {
+      const picked = (appState as { theme?: string }).theme;
+      if ((picked === "light" || picked === "dark") && picked !== themeRef.current) {
+        themeRef.current = picked;
+        setThemePref(picked);
+      }
+      if (!canEdit || stoppedRef.current) return;
+      const sig = signature(elements, appState as Record<string, unknown>);
+      if (sig === null) return;
+      if (savedSigRef.current === null) {
+        savedSigRef.current = sig; // baseline = what we loaded
+        return;
+      }
+      if (sig === savedSigRef.current) return;
+      setStatus((s) => (s === "saving" ? s : "unsaved"));
+      const now = Date.now();
+      firstDirtyAtRef.current ??= now;
+      if (timerRef.current) clearTimeout(timerRef.current);
+      const waited = now - firstDirtyAtRef.current;
+      timerRef.current = setTimeout(
+        () => void save(),
+        waited > SAVE_MAX_WAIT_MS ? 0 : SAVE_DEBOUNCE_MS,
+      );
+    },
+    [canEdit, save, signature, setThemePref],
+  );
+
+  // load the board's images once the editor is ready
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs once per mount
+  const onApi = useCallback(async (api: ExcalidrawImperativeAPI) => {
+    apiRef.current = api;
+    setEditorApi(api);
+    const loaded = await Promise.all(
+      props.fileIds.map(async (id) => {
+        const res = await fetch(`/api/scenes/${sceneId}/files/${encodeURIComponent(id)}`);
+        if (!res.ok) return null;
+        const blob = await res.blob();
+        return {
+          id,
+          mimeType: blob.type,
+          dataURL: await blobToDataURL(blob),
+          created: Date.now(),
+        };
+      }),
+    );
+    const files = loaded.filter((f): f is NonNullable<typeof f> => f !== null);
+    if (files.length) api.addFiles(files as never);
+    if (props.focusElementId) {
+      // let the first render settle, then jump (initialData scrolled to the whole content)
+      setTimeout(() => goToElement(api, props.focusElementId as string), 150);
+    } else {
+      // a board bigger than the screen opens zoomed out to show all of it (never zoomed in)
+      setTimeout(() => {
+        const els = api.getSceneElements();
+        const m = modRef.current;
+        if (!els.length || !m) return;
+        const [x1, y1, x2, y2] = m.getCommonBounds(els);
+        const { width, height } = api.getAppState();
+        if (x2 - x1 > width * 0.9 || y2 - y1 > height * 0.85)
+          api.scrollToContent(els, { fitToViewport: true, viewportZoomFactor: 0.9 });
+      }, 100);
+    }
+  }, []);
+
+  const router = useRouter();
+  /** links to objects (Excalidraw's "Copy link to object") use our canonical /s/<id>?el= form */
+  const linkForSelection = useCallback(
+    (id: string) => boardLink(location.origin, sceneId, id),
+    [sceneId],
+  );
+  /** a board link opens in place: same board jumps, another board navigates */
+  const onLinkOpen = useCallback(
+    (element: unknown, event: CustomEvent<{ nativeEvent: MouseEvent }>) => {
+      const link = (element as { link?: string | null }).link;
+      const target = parseBoardLink(link, location.origin);
+      const api = apiRef.current;
+      if (!target || !api) return;
+      const native = event.detail?.nativeEvent;
+      if (native?.ctrlKey || native?.metaKey || native?.shiftKey) return; // new tab: browser default
+      event.preventDefault();
+      if (target.sceneId === sceneId) {
+        if (target.elementId) goToElement(api, target.elementId);
+      } else {
+        router.push(boardLink("", target.sceneId, target.elementId ?? undefined));
+      }
+    },
+    [sceneId, router],
+  );
+
+  const live = useLive({
+    api: editorApi,
+    mod,
+    sceneId,
+    role,
+    onRole: setRole,
+    onRemoved: (why) => {
+      stoppedRef.current = true;
+      setRemoved(why);
+    },
+  });
+  // a role change while open: the status line follows (view-only boards do not save)
+  useEffect(() => {
+    setStatus((s) => (canEdit ? (s === "readonly" ? "saved" : s) : "readonly"));
+  }, [canEdit]);
+  const others = [...new Map(live.peers.map((p) => [p.userId, p])).values()];
+
+  // zoom buttons/shortcuts scale the cached drawing and re-draw once when the zoom settles
+  useEffect(() => (editorApi ? smoothZoom(editorApi) : undefined), [editorApi]);
+
+  // track drags on the board: save() waits for the pointer to come up
+  useEffect(() => {
+    const down = (e: PointerEvent) => {
+      if ((e.target as HTMLElement | null)?.closest?.(".excalidraw__canvas"))
+        pressedRef.current = true;
+    };
+    const up = () => {
+      pressedRef.current = false;
+      if (saveAfterUpRef.current) {
+        saveAfterUpRef.current = false;
+        void save();
+      }
+    };
+    window.addEventListener("pointerdown", down, true);
+    window.addEventListener("pointerup", up, true);
+    window.addEventListener("pointercancel", up, true);
+    return () => {
+      window.removeEventListener("pointerdown", down, true);
+      window.removeEventListener("pointerup", up, true);
+      window.removeEventListener("pointercancel", up, true);
+    };
+  }, [save]);
+
+  // warn before leaving with unsaved changes; flush on tab hide
+  useEffect(() => {
+    const beforeUnload = (e: BeforeUnloadEvent) => {
+      if (status === "unsaved" || status === "saving" || status === "error") e.preventDefault();
+    };
+    const onHide = () => {
+      if (document.visibilityState !== "hidden") return;
+      if (status === "unsaved") void save();
+      else if (thumbStaleRef.current) uploadThumbnail().catch(() => {});
+    };
+    window.addEventListener("beforeunload", beforeUnload);
+    document.addEventListener("visibilitychange", onHide);
+    return () => {
+      window.removeEventListener("beforeunload", beforeUnload);
+      document.removeEventListener("visibilitychange", onHide);
+    };
+  }, [status, save, uploadThumbnail]);
+
+  // leaving via "← Boards": refresh a stale thumbnail so the dashboard shows the latest state
+  useEffect(
+    () => () => {
+      if (thumbStaleRef.current) uploadThumbnail().catch(() => {});
+    },
+    [uploadThumbnail],
+  );
+
+  const statusLabel: Record<Status, string> = {
+    saved: "Saved",
+    unsaved: "Unsaved changes",
+    saving: "Saving…",
+    error: "Save failed, retrying…",
+    conflict: "Changed elsewhere. Reload to continue",
+    readonly: "View only",
+  };
+  const statusColor: Record<Status, string> = {
+    saved: "text-emerald-700",
+    unsaved: "text-stone-500",
+    saving: "text-stone-500",
+    error: "text-red-700",
+    conflict: "text-red-700",
+    readonly: "text-stone-500",
+  };
+
+  return (
+    <div className="flex h-dvh flex-col">
+      <header className="flex h-12 shrink-0 items-center gap-3 border-b border-stone-200 bg-surface ps-2 pe-3 text-sm">
+        <Link
+          href={props.backHref}
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-stone-500 hover:bg-stone-100 hover:text-stone-900"
+          aria-label="Back to boards"
+          title="Back"
+        >
+          <ArrowLeft className="h-4 w-4" aria-hidden />
+        </Link>
+
+        {/* where the board lives › its title */}
+        <nav className="flex min-w-0 flex-1 items-center gap-1" aria-label="Breadcrumb">
+          {props.crumbs.map((c) => (
+            <span key={c.href} className="hidden min-w-0 shrink items-center gap-1 md:flex">
+              <Link
+                href={c.href}
+                className="truncate rounded-md px-1.5 py-1 text-stone-500 hover:bg-stone-100 hover:text-stone-900"
+              >
+                {c.label}
+              </Link>
+              <ChevronRight className="h-3.5 w-3.5 shrink-0 text-stone-300" aria-hidden />
+            </span>
+          ))}
+          {canEdit ? (
+            <form action={renameBoard} className="group relative flex min-w-0 items-center">
+              <input type="hidden" name="sceneId" value={sceneId} />
+              <input
+                name="title"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                onBlur={(e) => e.currentTarget.form?.requestSubmit()}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") e.currentTarget.blur();
+                  if (e.key === "Escape") {
+                    setTitle(props.title);
+                    e.currentTarget.blur();
+                  }
+                }}
+                maxLength={200}
+                required
+                aria-label="Board title"
+                title="Rename board"
+                className="max-w-[28rem] min-w-24 truncate rounded-md border border-transparent px-1.5 py-1 font-semibold text-stone-900 outline-none [field-sizing:content] hover:border-stone-200 focus:border-brand focus:ring-3 focus:ring-brand/15"
+              />
+              <Pencil
+                className="pointer-events-none ms-0.5 h-3.5 w-3.5 shrink-0 text-stone-400 opacity-0 transition-opacity group-hover:opacity-100"
+                aria-hidden
+              />
+            </form>
+          ) : (
+            <span className="truncate px-1.5 font-semibold text-stone-900">{title}</span>
+          )}
+          {!canEdit && (
+            <span
+              className="ms-1 inline-flex shrink-0 items-center gap-1 rounded-full bg-stone-100 px-2 py-0.5 text-[11px] font-medium text-stone-600"
+              data-testid="role-badge"
+            >
+              <Eye className="h-3 w-3" aria-hidden />
+              {role === "commenter" ? "Can comment" : "View only"}
+            </span>
+          )}
+        </nav>
+
+        {/* save state */}
+        {status !== "readonly" && (
+          <span
+            className={`flex shrink-0 items-center gap-1.5 text-xs ${statusColor[status]}`}
+            title={status === "saved" ? "All changes saved" : undefined}
+          >
+            {status === "saved" && <CloudCheck className="h-4 w-4" aria-hidden />}
+            {status === "saving" && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />}
+            {status === "unsaved" && (
+              <span className="h-1.5 w-1.5 rounded-full bg-amber-500" aria-hidden />
+            )}
+            {(status === "error" || status === "conflict") && (
+              <TriangleAlert className="h-3.5 w-3.5" aria-hidden />
+            )}
+            <span role="status" data-testid="save-status" className="hidden sm:inline">
+              {statusLabel[status]}
+            </span>
+          </span>
+        )}
+        {status === "readonly" && (
+          <span role="status" data-testid="save-status" className="sr-only">
+            {statusLabel[status]}
+          </span>
+        )}
+        {status === "conflict" && (
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className={button("secondary", "sm")}
+          >
+            Reload
+          </button>
+        )}
+
+        {/* who else is here */}
+        {others.length > 0 && (
+          <div
+            className="flex shrink-0 -space-x-2"
+            data-testid="presence"
+            title="Also on this board"
+          >
+            {others.slice(0, 5).map((p) => (
+              <span
+                key={p.userId}
+                title={p.lock ? `${p.name} (editing a block)` : p.name}
+                className="relative flex h-7 w-7 items-center justify-center rounded-full text-[10px] font-semibold text-white ring-2 ring-surface"
+                style={{ background: p.color }}
+              >
+                {initials(p.name)}
+                {p.lock && (
+                  <span
+                    className="absolute -end-0.5 -bottom-0.5 h-2.5 w-2.5 rounded-full bg-amber-400 ring-2 ring-surface"
+                    aria-hidden
+                  />
+                )}
+              </span>
+            ))}
+            {others.length > 5 && (
+              <span className="flex h-7 w-7 items-center justify-center rounded-full bg-stone-200 text-[10px] font-semibold text-stone-700 ring-2 ring-surface">
+                +{others.length - 5}
+              </span>
+            )}
+          </div>
+        )}
+
+        <span className="h-5 w-px shrink-0 bg-stone-200" aria-hidden />
+
+        <button
+          type="button"
+          data-testid="notes-button"
+          aria-pressed={notesOpen}
+          onClick={() => setNotesOpen((o) => !o)}
+          className={button(
+            "ghost",
+            "sm",
+            notesOpen ? "bg-brand-soft text-brand-strong hover:bg-brand-soft" : "",
+          )}
+        >
+          <StickyNote className="h-3.5 w-3.5" aria-hidden />
+          Notes
+          {noteCount ? (
+            <span className="min-w-4 rounded-full bg-brand px-1 text-center text-[10px] leading-4 text-white">
+              {noteCount}
+            </span>
+          ) : null}
+        </button>
+        {props.canShare && (
+          <ShareButton
+            target={{ kind: "scene", id: sceneId }}
+            icon={<Share2 className="h-3.5 w-3.5" aria-hidden />}
+            className={button("primary", "sm")}
+          />
+        )}
+      </header>
+      <div className="relative min-h-0 flex-1">
+        <Excalidraw
+          excalidrawAPI={(api) => void onApi(api)}
+          initialData={initialData}
+          onChange={onChange}
+          theme={dark ? "dark" : "light"}
+          viewModeEnabled={!canEdit}
+          isCollaborating={others.length > 0}
+          onPointerUpdate={live.onPointerUpdate}
+          generateLinkForSelection={linkForSelection}
+          onLinkOpen={onLinkOpen as never}
+          // shortcuts work even when focus sits on our own UI (minimap, notes, format bar)
+          handleKeyboardGlobally
+          autoFocus
+          name={title}
+          UIOptions={{ canvasActions: { toggleTheme: true } }}
+        />
+        {editorApi && mod && canEdit && <ConnectionPoints api={editorApi} mod={mod} />}
+        {editorApi && mod && canEdit && (
+          <MarkdownBlocks api={editorApi} mod={mod} sceneId={sceneId} />
+        )}
+        {editorApi && mod && <Minimap api={editorApi} mod={mod} />}
+        {editorApi && (
+          <NotesPanel
+            api={editorApi}
+            sceneId={sceneId}
+            canEdit={canEdit}
+            canComment={canComment}
+            open={notesOpen}
+            onOpenChange={setNotesOpen}
+            onCount={setNoteCount}
+          />
+        )}
+        {removed && (
+          <div
+            data-testid="access-removed"
+            role="alert"
+            className="absolute inset-0 z-50 flex flex-col items-center justify-center gap-3 bg-surface/90 text-center"
+          >
+            <p className="text-lg font-semibold">
+              {removed === "access" ? "Access removed" : "You were signed out"}
+            </p>
+            <p className="max-w-sm text-sm text-stone-600">
+              {removed === "access"
+                ? "This board is no longer shared with you."
+                : "Sign in again to keep working."}
+            </p>
+            <Link href="/" className={button("primary")}>
+              Go to my boards
+            </Link>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

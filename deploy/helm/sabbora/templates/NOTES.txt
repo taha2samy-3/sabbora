@@ -1,0 +1,21 @@
+Sabbora is starting at {{ .Values.appUrl }}
+
+1. Point your IdP's redirect URI for client "{{ .Values.oidc.clientId }}" at:
+     {{ .Values.appUrl }}/auth/callback
+   and its post-logout redirect at {{ .Values.appUrl }}/
+
+2. The root (break-glass) account is {{ .Values.root.email }}. Its password:
+     kubectl -n {{ .Release.Namespace }} get secret {{ include "sabbora.secretName" . }} -o jsonpath='{.data.ROOT_PASSWORD}' | base64 -d
+   Sign in at {{ .Values.appUrl }}/root/login and enroll TOTP.
+
+3. Watch it come up:
+     kubectl -n {{ .Release.Namespace }} get pods -l app.kubernetes.io/instance={{ .Release.Name }}
+{{- if or .Values.postgresql.enabled .Values.valkey.enabled .Values.seaweedfs.enabled }}
+
+Note: Postgres, Valkey or SeaweedFS run inside this release (one pod each, no backups).
+For production use managed services: see values.yaml (postgresql/valkey/seaweedfs.enabled=false).
+{{- end }}
+{{- if .Values.teams.enabled }}
+
+Microsoft Teams is on: build the app package with `mise run teams:package` (APP_URL={{ .Values.appUrl }}).
+{{- end }}

@@ -1,0 +1,22 @@
+# Dev-only overrides — loaded through COMPOSE_FILE in .env (never in production).
+# Publishes data stores on 127.0.0.1 so `mise run dev` on the host can reach them.
+# (Ports can't be published from an `internal: true` network, hence the extra network.)
+services:
+  postgres:
+    ports: ["127.0.0.1:5432:5432"]
+    networks: [internal, devports]
+  valkey:
+    ports: ["127.0.0.1:6379:6379"]
+    networks: [internal, devports]
+  seaweedfs:
+    ports: ["127.0.0.1:8333:8333"]
+    networks: [internal, devports]
+  kroki:
+    ports: ["127.0.0.1:8000:8000"]
+    networks: [internal, devports]
+  mailpit:
+    ports: ["127.0.0.1:8025:8025", "127.0.0.1:1025:1025"]
+    networks: [internal, devports]
+
+networks:
+  devports: {}

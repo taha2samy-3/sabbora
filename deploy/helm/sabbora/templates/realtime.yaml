@@ -1,0 +1,90 @@
+{{- $full := include "sabbora.fullname" . -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $full }}-realtime
+  labels:
+    {{- include "sabbora.labels" . | nindent 4 }}
+    app.kubernetes.io/component: realtime
+spec:
+  replicas: {{ .Values.realtime.replicas }}
+  selector:
+    matchLabels:
+      {{- include "sabbora.selector" (list . "realtime") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "sabbora.labels" . | nindent 8 }}
+        app.kubernetes.io/component: realtime
+      annotations:
+        # a changed setting or secret rolls the pods
+        checksum/env: {{ include "sabbora.env" . | sha256sum }}
+        {{- with .Values.realtime.podAnnotations }}{{ toYaml . | nindent 8 }}{{ end }}
+    spec:
+      serviceAccountName: {{ include "sabbora.serviceAccountName" . }}
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{ toYaml . | nindent 8 }}
+      {{- end }}
+      {{- include "sabbora.podSecurity" . | nindent 6 }}
+      containers:
+        - name: realtime
+          image: {{ include "sabbora.image" (list . "realtime") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - { name: http, containerPort: 3002 }
+          env:
+            {{- include "sabbora.env" . | nindent 12 }}
+            - name: REALTIME_PORT
+              value: "3002"
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          startupProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 20
+            failureThreshold: 6
+          resources:
+            {{- toYaml .Values.realtime.resources | nindent 12 }}
+      {{- with .Values.realtime.nodeSelector }}
+      nodeSelector: {{ toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.realtime.tolerations }}
+      tolerations: {{ toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.realtime.affinity }}
+      affinity: {{ toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}-realtime
+  labels:
+    {{- include "sabbora.labels" . | nindent 4 }}
+    app.kubernetes.io/component: realtime
+spec:
+  selector:
+    {{- include "sabbora.selector" (list . "realtime") | nindent 4 }}
+  ports:
+    - { name: http, port: 3002, targetPort: http }
+{{- if gt (int .Values.realtime.replicas) 1 }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $full }}-realtime
+  labels:
+    {{- include "sabbora.labels" . | nindent 4 }}
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      {{- include "sabbora.selector" (list . "realtime") | nindent 6 }}
+{{- end }}
