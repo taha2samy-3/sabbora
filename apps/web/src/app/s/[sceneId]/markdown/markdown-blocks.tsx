@@ -36,7 +36,12 @@ import { createPortal, flushSync } from "react-dom";
 import { uploadBoardImage } from "../../../../lib/board-images.ts";
 import { boardLink, elementIdFromHref, parseBoardLink } from "../../../../lib/board-links.ts";
 import { goToElement } from "../board-links.ts";
-import { announceEditing, blockLockedBy } from "../live.ts";
+import {
+  announceEditing,
+  blockLockedBy,
+  claimPendingRender,
+  releasePendingRender,
+} from "../live.ts";
 
 type ExcalidrawModule = typeof import("@excalidraw/excalidraw");
 
@@ -176,6 +181,7 @@ export function MarkdownBlocks({
       source: string,
       options: MarkdownOptions,
       textFontFamily: number,
+      opts?: { capture?: boolean },
     ) => {
       const seq = (renderSeq.current.get(target.id) ?? 0) + 1;
       renderSeq.current.set(target.id, seq);
@@ -217,7 +223,10 @@ export function MarkdownBlocks({
         );
         api.updateScene({
           elements: current.map((e) => (e.id === target.id ? updated : e)),
-          captureUpdate: mod.CaptureUpdateAction.IMMEDIATELY,
+          captureUpdate:
+            opts?.capture === false
+              ? mod.CaptureUpdateAction.NEVER
+              : mod.CaptureUpdateAction.IMMEDIATELY,
         });
         return updated;
       }
@@ -256,29 +265,70 @@ export function MarkdownBlocks({
   );
 
   // blocks written by the MCP server come without a picture (customData.pending): the first
-  // editor who has the board open renders them, Mermaid and PlantUML included (ADR 0034)
+  // editor who has the board open renders them through a bounded queue (max 2 at once) with a
+  // realtime claim so multiple tabs don't duplicate work or freeze the UI (ADR 0034)
   useEffect(() => {
+    const MAX_CONCURRENT = 2;
     const inFlight = new Set<string>();
+    const pendingQueue: Block[] = [];
     const failed = new Set<string>();
+    let running = 0;
     let queued = false;
+    let disposed = false;
+
+    const pump = () => {
+      if (disposed) return;
+      while (running < MAX_CONCURRENT && pendingQueue.length > 0) {
+        const b = pendingQueue.shift() as Block;
+        const key = `${b.id}:${b.version}`;
+        if (inFlight.has(b.id) || failed.has(key)) continue;
+        inFlight.add(b.id);
+        running++;
+        void (async () => {
+          const claimed = await claimPendingRender(b.id);
+          if (!claimed || disposed) return;
+          const cd = b.customData as MarkdownBlockData & { pending?: boolean };
+          try {
+            await place(b, cd.source, cd.options, cd.textFontFamily, { capture: false });
+          } catch {
+            failed.add(key);
+          } finally {
+            releasePendingRender(b.id);
+          }
+        })().finally(() => {
+          inFlight.delete(b.id);
+          running--;
+          pump();
+        });
+      }
+    };
+
     const check = () => {
       queued = false;
       for (const e of api.getSceneElements()) {
         if (!isMarkdownBlock(e)) continue;
         const cd = e.customData as MarkdownBlockData & { pending?: boolean };
-        if (!cd.pending || inFlight.has(e.id) || failed.has(`${e.id}:${e.version}`)) continue;
-        inFlight.add(e.id);
-        place(e, cd.source, cd.options, cd.textFontFamily)
-          .catch(() => failed.add(`${e.id}:${e.version}`))
-          .finally(() => inFlight.delete(e.id));
+        if (
+          !cd.pending ||
+          inFlight.has(e.id) ||
+          failed.has(`${e.id}:${e.version}`) ||
+          pendingQueue.some((x) => x.id === e.id && x.version === e.version)
+        )
+          continue;
+        pendingQueue.push(e);
       }
+      pump();
     };
     check();
-    return api.onChange(() => {
+    const unsub = api.onChange(() => {
       if (queued) return;
       queued = true;
       requestAnimationFrame(check);
     });
+    return () => {
+      disposed = true;
+      unsub();
+    };
   }, [api, place]);
 
   const toMarkdown = useCallback(

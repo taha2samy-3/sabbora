@@ -252,3 +252,108 @@ test("MCP knows the space (ADR 0039): boxes, placement beside, explanations, pro
     expect.arrayContaining(["explain_with_drawings", "draw_architecture", "review_board"]),
   );
 });
+
+test("MCP workspace folders, CAD tools, raw SVG upload, checkpoints, and templates", async ({
+  page,
+}) => {
+  await loginAs(page, "carol");
+  const token = await newToken(page, "e2e cad", "Read and write");
+
+  // Workspace tree & nested folder creation (mkdir -p)
+  const { value: tree } = await call(page, token, "get_workspace_tree", {});
+  expect(tree.length).toBeGreaterThanOrEqual(1);
+  const { value: folder } = await call(page, token, "create_folder", {
+    path: "AI Projects/2026/CAD",
+  });
+  expect(folder.path).toBe("/AI Projects/2026/CAD");
+
+  await call(page, token, "set_folder_context", {
+    folder_id: folder.id,
+    rules_md: "Use Arabic labels with clean layout.",
+    style_defaults: { dir: "rtl", scale: { pxPerUnit: 50, unit: "m" } },
+  });
+
+  // Create board directly inside nested folder path
+  const { value: board } = await call(page, token, "create_board", {
+    title: "CAD Test Board",
+    folder_id: folder.id,
+  });
+  expect(board.location.folder_path).toBe("/AI Projects/2026/CAD");
+
+  // Dry-run preview does not mutate board
+  const { value: dry } = await call(page, token, "apply_board_ops", {
+    board_id: board.id,
+    dry_run: true,
+    fit_text: true,
+    shapes: [
+      { type: "rectangle", x: 0, y: 0, width: 120, height: 60, text: "API Gateway Service" },
+    ],
+  });
+  expect(dry.dry_run).toBe(true);
+  const { value: beforeWrite } = await call(page, token, "get_board", { board_id: board.id });
+  expect(beforeWrite.element_count).toBe(0);
+
+  // Atomic batch write with checkpoint
+  const { value: batch } = await call(page, token, "apply_board_ops", {
+    board_id: board.id,
+    checkpoint_label: "Before shapes",
+    fit_text: true,
+    snap_grid: 20,
+    shapes: [
+      { type: "rectangle", ref: "a", x: 0, y: 0, width: 160, height: 80, text: "Client" },
+      { type: "rectangle", ref: "b", x: 300, y: 0, width: 160, height: 80, text: "API" },
+      { type: "arrow", from_ref: "a", to_ref: "b", routing: "orthogonal" },
+    ],
+  });
+  expect(batch.created.length).toBe(3);
+
+  // Raw SVG upload without base64
+  const { value: svgRes } = await call(page, token, "add_svg", {
+    board_id: board.id,
+    svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 60" width="120" height="60"><rect x="4" y="4" width="112" height="52" rx="8" fill="#e7f5ff" stroke="#1971c2" stroke-width="2"/></svg>',
+    x: 0,
+    y: 160,
+    name: "card",
+  });
+  expect(svgRes.file_id).toBeTruthy();
+
+  // Direct binary Bearer upload
+  const binRes = await page.request.post(`/api/scenes/${board.id}/files?name=dot`, {
+    headers: { authorization: `Bearer ${token}`, "content-type": "image/png" },
+    data: Buffer.from(PNG_4x2, "base64"),
+  });
+  expect(binRes.status()).toBe(201);
+  const { value: imgs } = await call(page, token, "list_images", { board_id: board.id });
+  expect(imgs).toHaveLength(2);
+
+  // CAD inspection & dimension line (inherits folder scale: 200px / 50 = 4 m)
+  await call(page, token, "add_dimension_line", {
+    board_id: board.id,
+    x1: 0,
+    y1: -40,
+    x2: 200,
+    y2: -40,
+  });
+  const { value: cadBoard } = await call(page, token, "get_board", {
+    board_id: board.id,
+    detail: "cad",
+  });
+  expect(cadBoard.location.folder_rules).toContain("Arabic");
+  const { value: audit } = await call(page, token, "inspect_layout", { board_id: board.id });
+  expect(audit.counts).toBeTruthy();
+
+  // Markdown export + measure
+  const { value: meas } = await call(page, token, "measure_markdown", {
+    markdown: "| A | B |\n| --- | --- |\n| Long cell value | Another value |",
+  });
+  expect(meas.recommended_width).toBeGreaterThanOrEqual(280);
+  const { value: mdOut } = await call(page, token, "export_board_markdown", { board_id: board.id });
+  expect(mdOut.markdown).toContain("# CAD Test Board");
+
+  // Restore checkpoint
+  const { value: versions } = await call(page, token, "list_versions", { board_id: board.id });
+  expect(versions.length).toBeGreaterThanOrEqual(1);
+  await call(page, token, "restore_version", { board_id: board.id, version_id: versions[0].id });
+  const { value: restored } = await call(page, token, "get_board", { board_id: board.id });
+  expect(restored.element_count).toBe(0);
+});

@@ -75,7 +75,20 @@ type Props = {
 
 const SAVE_DEBOUNCE_MS = 1200;
 const SAVE_MAX_WAIT_MS = 8000;
+const MIN_SAVE_GAP_MS = 1000;
+const AI_BURST_IDLE_MS = 2500;
 const THUMBNAIL_EVERY_MS = 15_000;
+const UPLOAD_CONCURRENCY = 3;
+
+const scheduleIdle = (cb: () => void) => {
+  const ric = (
+    window as unknown as {
+      requestIdleCallback?: (fn: () => void, o?: { timeout: number }) => number;
+    }
+  ).requestIdleCallback;
+  if (ric) return ric(cb, { timeout: 2000 });
+  return window.setTimeout(cb, 50);
+};
 
 const blobToDataURL = (blob: Blob) =>
   new Promise<string>((resolve, reject) => {
@@ -96,6 +109,13 @@ export function BoardEditor(props: Props) {
   const modRef = useRef<ExcalidrawModule | null>(null);
   const versionRef = useRef(props.version);
   const savedSigRef = useRef<string | null>(null);
+  const savedVersionsRef = useRef<Map<string, number>>(
+    new Map(
+      (props.elements as { id?: string; version?: number }[])
+        .filter((e) => typeof e.id === "string")
+        .map((e) => [e.id as string, typeof e.version === "number" ? e.version : 0]),
+    ),
+  );
   const uploadedRef = useRef(new Set(props.fileIds));
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pressedRef = useRef(false); // a pointer is down on the board (drawing, dragging)
@@ -103,9 +123,12 @@ export function BoardEditor(props: Props) {
   const firstDirtyAtRef = useRef<number | null>(null);
   const savingRef = useRef(false);
   const pendingRef = useRef(false);
+  const lastSaveAtRef = useRef(0);
+  const lastRemoteAtRef = useRef(0);
   const lastThumbRef = useRef(0);
   const thumbStaleRef = useRef(false);
   const stoppedRef = useRef(false);
+  const [aiPausedLocal, setAiPausedLocal] = useState(false);
   const [status, setStatus] = useState<Status>(canEdit ? "saved" : "readonly");
   const [title, setTitle] = useState(props.title);
   const [editorApi, setEditorApi] = useState<ExcalidrawImperativeAPI | null>(null);
@@ -192,38 +215,66 @@ export function BoardEditor(props: Props) {
     firstDirtyAtRef.current = null;
     setStatus("saving");
     try {
-      // upload images first, so the saved board never points at a missing file
+      // upload new images with bounded concurrency (max 3), so the saved board never points at a missing file
       const files = api.getFiles();
+      const missingIds: string[] = [];
+      const seenUpload = new Set<string>();
       for (const el of api.getSceneElements()) {
         if (el.type !== "image" || !el.fileId || uploadedRef.current.has(el.fileId)) continue;
-        const file = files[el.fileId];
-        if (!file) continue;
-        const blob = await (await fetch(file.dataURL)).blob();
-        const res = await fetch(`/api/scenes/${sceneId}/files/${encodeURIComponent(el.fileId)}`, {
-          method: "PUT",
-          body: blob,
-          headers: { "content-type": file.mimeType },
-        });
-        if (res.status === 413 || res.status === 415) {
-          // rejected for good (too big / unsafe SVG / wrong type): drop the image, tell the user, keep saving
-          const reason =
-            ((await res.json().catch(() => ({}))) as { error?: string }).error ?? "file rejected";
-          rejectImage(el.fileId, res.status === 413 ? "Image is too large (max 10 MB)" : reason);
-          continue;
-        }
-        if (!res.ok) throw new Error(`file upload failed (${res.status})`);
-        uploadedRef.current.add(el.fileId);
+        if (seenUpload.has(el.fileId) || !files[el.fileId]) continue;
+        seenUpload.add(el.fileId);
+        missingIds.push(el.fileId);
+      }
+      if (missingIds.length) {
+        let cursor = 0;
+        const worker = async () => {
+          while (cursor < missingIds.length) {
+            const fileId = missingIds[cursor++] as string;
+            const file = files[fileId];
+            if (!file) continue;
+            const blob = await (await fetch(file.dataURL)).blob();
+            const res = await fetch(`/api/scenes/${sceneId}/files/${encodeURIComponent(fileId)}`, {
+              method: "PUT",
+              body: blob,
+              headers: { "content-type": file.mimeType },
+            });
+            if (res.status === 413 || res.status === 415) {
+              const reason =
+                ((await res.json().catch(() => ({}))) as { error?: string }).error ??
+                "file rejected";
+              rejectImage(fileId, res.status === 413 ? "Image is too large (max 10 MB)" : reason);
+              continue;
+            }
+            if (!res.ok) throw new Error(`file upload failed (${res.status})`);
+            uploadedRef.current.add(fileId);
+          }
+        };
+        await Promise.all(
+          Array.from({ length: Math.min(UPLOAD_CONCURRENCY, missingIds.length) }, () => worker()),
+        );
       }
 
-      // re-read (rejected images are gone now); deleted ones too, so the server can merge
-      // this save with other editors' (ADR 0031)
-      const elements = api.getSceneElementsIncludingDeleted();
+      // re-read (rejected images are gone now); send delta elements when we already have a baseline
+      const allElements = api.getSceneElementsIncludingDeleted();
       const appState = api.getAppState() as unknown as Record<string, unknown>;
-      const sig = signature(api.getSceneElementsIncludingDeleted(), appState);
+      const sig = signature(allElements, appState);
+      const changed = allElements.filter(
+        (e) => e.version > (savedVersionsRef.current.get(e.id) ?? -1),
+      );
+      const sendDelta =
+        savedVersionsRef.current.size > 0 &&
+        changed.length > 0 &&
+        changed.length < allElements.length;
+      const payloadElements = sendDelta ? changed : allElements;
       const res = await fetch(`/api/scenes/${sceneId}`, {
         method: "PUT",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ baseVersion: versionRef.current, elements, appState }),
+        body: JSON.stringify({
+          baseVersion: versionRef.current,
+          elements: payloadElements,
+          appState,
+          delta: sendDelta,
+        }),
       });
       if (res.status === 409) {
         stoppedRef.current = true;
@@ -232,9 +283,18 @@ export function BoardEditor(props: Props) {
       }
       if (!res.ok) throw new Error(`save failed (${res.status})`);
       versionRef.current = (await res.json()).version;
+      for (const e of payloadElements) {
+        savedVersionsRef.current.set(
+          e.id,
+          Math.max(savedVersionsRef.current.get(e.id) ?? -1, e.version),
+        );
+      }
       savedSigRef.current = sig;
+      lastSaveAtRef.current = Date.now();
       setStatus("saved");
-      if (Date.now() - lastThumbRef.current > THUMBNAIL_EVERY_MS) uploadThumbnail().catch(() => {});
+      const quiet = Date.now() - lastRemoteAtRef.current > AI_BURST_IDLE_MS;
+      if (quiet && Date.now() - lastThumbRef.current > THUMBNAIL_EVERY_MS)
+        scheduleIdle(() => void uploadThumbnail().catch(() => {}));
       else thumbStaleRef.current = true;
     } catch (err) {
       console.warn("[editor]", err);
@@ -244,7 +304,9 @@ export function BoardEditor(props: Props) {
       savingRef.current = false;
       if (pendingRef.current) {
         pendingRef.current = false;
-        void save();
+        const wait = Math.max(0, MIN_SAVE_GAP_MS - (Date.now() - lastSaveAtRef.current));
+        if (timerRef.current) clearTimeout(timerRef.current);
+        timerRef.current = setTimeout(() => void save(), wait);
       }
     }
   }, [sceneId, signature, uploadThumbnail, rejectImage]);
@@ -344,6 +406,39 @@ export function BoardEditor(props: Props) {
     [sceneId, router],
   );
 
+  const onRemoteSync = useCallback(
+    (elements: { id: string; version: number; fileId?: string | null }[], from: string) => {
+      lastRemoteAtRef.current = Date.now();
+      // Server/MCP writes are already persisted in Postgres: update our baseline so we never
+      // echo-save the entire board back when Excalidraw fires onChange for those elements.
+      if (from === "server") {
+        for (const e of elements) {
+          savedVersionsRef.current.set(
+            e.id,
+            Math.max(savedVersionsRef.current.get(e.id) ?? -1, e.version),
+          );
+          if (e.fileId) uploadedRef.current.add(e.fileId);
+        }
+        const api = apiRef.current;
+        if (api) {
+          const all = api.getSceneElementsIncludingDeleted();
+          const hasLocalUnsaved = all.some(
+            (e) => e.version > (savedVersionsRef.current.get(e.id) ?? -1),
+          );
+          if (!hasLocalUnsaved) {
+            if (timerRef.current) {
+              clearTimeout(timerRef.current);
+              timerRef.current = null;
+            }
+            savedSigRef.current = null;
+            setStatus((s) => (s === "saving" ? s : "saved"));
+          }
+        }
+      }
+    },
+    [],
+  );
+
   const live = useLive({
     api: editorApi,
     mod,
@@ -354,7 +449,18 @@ export function BoardEditor(props: Props) {
       stoppedRef.current = true;
       setRemoved(why);
     },
+    onRemoteSync,
   });
+  const aiPaused = live.aiStatus.paused ?? aiPausedLocal;
+  const toggleAiPause = useCallback(async () => {
+    const next = !aiPaused;
+    setAiPausedLocal(next);
+    await fetch(`/api/scenes/${sceneId}/ai-control`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ paused: next }),
+    }).catch(() => setAiPausedLocal(!next));
+  }, [aiPaused, sceneId]);
   // a role change while open: the status line follows (view-only boards do not save)
   useEffect(() => {
     setStatus((s) => (canEdit ? (s === "readonly" ? "saved" : s) : "readonly"));
@@ -526,6 +632,28 @@ export function BoardEditor(props: Props) {
             className={button("secondary", "sm")}
           >
             Reload
+          </button>
+        )}
+
+        {/* AI assistant live indicator + pause/resume */}
+        {canEdit && (live.aiStatus.active || aiPaused) && (
+          <button
+            type="button"
+            data-testid="ai-status-pill"
+            onClick={() => void toggleAiPause()}
+            title={aiPaused ? "Resume AI edits on this board" : "Pause AI edits on this board"}
+            className={`flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium ${
+              aiPaused
+                ? "border-amber-300 bg-amber-50 text-amber-800"
+                : "border-brand/30 bg-brand-soft text-brand-strong"
+            }`}
+          >
+            {!aiPaused && <Loader2 className="h-3 w-3 animate-spin" aria-hidden />}
+            <span>
+              {aiPaused
+                ? "AI paused"
+                : `AI: ${live.aiStatus.tool ?? "drawing"}…${live.aiStatus.queueDepth ? ` (+${live.aiStatus.queueDepth})` : ""}`}
+            </span>
           </button>
         )}
 

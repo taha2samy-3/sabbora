@@ -3,7 +3,15 @@
 // and re-serialized inert by the client before it is drawn or uploaded.
 
 /** engines served by Kroki; the fence language → Kroki's path */
-export const SERVER_ENGINES = { plantuml: "plantuml", puml: "plantuml" } as const;
+export const SERVER_ENGINES = {
+  plantuml: "plantuml",
+  puml: "plantuml",
+  d2: "d2",
+  dot: "graphviz",
+  graphviz: "graphviz",
+  c4plantuml: "c4plantuml",
+  erd: "erd",
+} as const;
 export type ServerEngine = keyof typeof SERVER_ENGINES;
 export const isServerEngine = (x: unknown): x is ServerEngine =>
   typeof x === "string" && Object.hasOwn(SERVER_ENGINES, x);

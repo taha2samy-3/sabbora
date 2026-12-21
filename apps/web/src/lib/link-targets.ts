@@ -2,8 +2,8 @@
 // and people they could mention. Every board candidate is checked with the full access rules.
 import { type DbLike, schema } from "@sabbora/db";
 import type { Person } from "@sabbora/db/access";
+import { batchSceneAccess } from "@sabbora/db/access";
 import { and, desc, eq, ilike, isNull, ne } from "drizzle-orm";
-import { sceneForUser } from "./access.ts";
 import { getEnv } from "./env.ts";
 
 export type LinkTarget = { kind: "board" | "person"; id: string; label: string; detail: string };
@@ -19,7 +19,13 @@ export async function searchBoards(
   shown = SHOWN,
 ): Promise<LinkTarget[]> {
   const rows = await db
-    .select({ id: schema.scenes.id, title: schema.scenes.title, space: schema.spaces.name })
+    .select({
+      id: schema.scenes.id,
+      title: schema.scenes.title,
+      space: schema.spaces.name,
+      spaceId: schema.scenes.spaceId,
+      collectionId: schema.scenes.collectionId,
+    })
     .from(schema.scenes)
     .innerJoin(schema.spaces, eq(schema.spaces.id, schema.scenes.spaceId))
     .where(
@@ -27,9 +33,14 @@ export async function searchBoards(
     )
     .orderBy(desc(schema.scenes.updatedAt))
     .limit(Math.max(CANDIDATES, shown * 3));
-  const allowed = await Promise.all(rows.map((r) => sceneForUser(db, person, r.id)));
+  const allowed = await batchSceneAccess(
+    db,
+    person,
+    rows.map((r) => r.id),
+    getEnv().MAX_LINK_ROLE,
+  );
   return rows
-    .filter((_, i) => allowed[i] !== null)
+    .filter((r) => allowed.has(r.id))
     .slice(0, shown)
     .map((r) => ({ kind: "board", id: r.id, label: r.title, detail: r.space }));
 }

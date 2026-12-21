@@ -28,13 +28,27 @@ export type Peer = {
   pointer?: { x: number; y: number; button: "down" | "up"; tool: "pointer" | "laser" };
 };
 
+export type AiStatus = {
+  active: boolean;
+  tool?: string;
+  queueDepth?: number;
+  paused?: boolean;
+  actorName?: string;
+};
+
 // ── Markdown block locks, read by markdown-blocks.tsx ──
 const locks = new Map<string, string>(); // elementId → who is editing it
 let announce: ((elementId: string | null) => void) | null = null;
+let claimFn: ((elementId: string) => Promise<boolean>) | null = null;
+let releaseFn: ((elementId: string) => void) | null = null;
 /** The name of whoever else is editing this block, or null. */
 export const blockLockedBy = (elementId: string) => locks.get(elementId) ?? null;
 /** Tell the others which block we are editing (null: none). */
 export const announceEditing = (elementId: string | null) => announce?.(elementId);
+/** Ask realtime to let this tab exclusively render a pending AI block (defaults true offline). */
+export const claimPendingRender = (elementId: string): Promise<boolean> =>
+  claimFn ? claimFn(elementId) : Promise.resolve(true);
+export const releasePendingRender = (elementId: string) => releaseFn?.(elementId);
 
 /** Edits made since this long before a newcomer joined are sent to them (they loaded the rest). */
 const RECENT_MS = 10 * 60_000;
@@ -62,10 +76,13 @@ export function useLive(opts: {
   role: Role;
   onRole: (role: Role) => void;
   onRemoved: (why: "access" | "signed-out") => void;
+  /** Called when elements arrive from the server/MCP (`from === "server"`) or another editor. */
+  onRemoteSync?: (elements: El[], from: string) => void;
 }) {
   const { api, mod, sceneId } = opts;
   const [peers, setPeers] = useState<Peer[]>([]);
   const [connected, setConnected] = useState(false);
+  const [aiStatus, setAiStatus] = useState<AiStatus>({ active: false });
   const socketRef = useRef<Socket | null>(null);
   const roleRef = useRef(opts.role);
   roleRef.current = opts.role;
@@ -80,6 +97,7 @@ export function useLive(opts: {
     const peerMap = new Map<string, Peer>();
     const fetching = new Set<string>();
     let timer: ReturnType<typeof setTimeout> | null = null;
+    let peersFrame = 0;
     let closed = false;
 
     const socket = io({
@@ -91,9 +109,10 @@ export function useLive(opts: {
     });
     socketRef.current = socket;
 
-    const showPeers = () => {
+    const flushPeers = (updateReactList = true) => {
+      peersFrame = 0;
       const list = [...peerMap.values()];
-      setPeers(list);
+      if (updateReactList) setPeers(list);
       locks.clear();
       for (const p of list) if (p.lock) locks.set(p.lock, p.name);
       api.updateScene({
@@ -115,6 +134,14 @@ export function useLive(opts: {
           ]),
         ) as never,
       });
+    };
+    const showPeers = (updateReactList = true) => {
+      if (updateReactList) {
+        flushPeers(true);
+        return;
+      }
+      // coalesce frequent pointer updates into one scene update per animation frame
+      if (!peersFrame) peersFrame = requestAnimationFrame(() => flushPeers(false));
     };
 
     /** images others added: their files arrive once the sender's autosave uploaded them */
@@ -175,13 +202,14 @@ export function useLive(opts: {
       sent.clear();
       for (const e of api.getSceneElementsIncludingDeleted()) sent.set(e.id, e.version);
     });
-    socket.on("sync", ({ elements }: { elements: El[] }) => {
+    socket.on("sync", ({ elements, from }: { elements: El[]; from?: string }) => {
       const merged = mod.reconcileElements(
         api.getSceneElementsIncludingDeleted(),
         elements as never,
         api.getAppState(),
       );
       for (const e of elements) sent.set(e.id, Math.max(sent.get(e.id) ?? -1, e.version));
+      cb.current.onRemoteSync?.(elements, from ?? "peer");
       api.updateScene({ elements: merged, captureUpdate: mod.CaptureUpdateAction.NEVER });
       loadFiles(elements);
     });
@@ -212,7 +240,7 @@ export function useLive(opts: {
       const peer = peerMap.get(p.sid);
       if (!peer) return;
       peer.pointer = { x: p.x, y: p.y, button: p.button, tool: p.tool };
-      showPeers();
+      showPeers(false);
     });
     socket.on("lock", ({ sid, elementId }: { sid: string; elementId: string | null }) => {
       const peer = peerMap.get(sid);
@@ -220,18 +248,35 @@ export function useLive(opts: {
       peer.lock = elementId;
       showPeers();
     });
+    socket.on("ai-status", (status: AiStatus) => setAiStatus(status));
     socket.on("role", ({ role }: { role: Role }) => cb.current.onRole(role));
     socket.on("access-removed", () => cb.current.onRemoved("access"));
     socket.on("signed-out", () => cb.current.onRemoved("signed-out"));
 
     announce = (elementId) => socket.emit("lock", { elementId });
+    claimFn = (elementId) =>
+      new Promise<boolean>((resolve) => {
+        if (!socket.connected) {
+          resolve(true);
+          return;
+        }
+        const t = setTimeout(() => resolve(true), 1200);
+        socket.emit("render-claim", { elementId }, (ack: { ok?: boolean }) => {
+          clearTimeout(t);
+          resolve(Boolean(ack?.ok));
+        });
+      });
+    releaseFn = (elementId) => socket.emit("render-release", { elementId });
 
     return () => {
       closed = true;
       announce = null;
+      claimFn = null;
+      releaseFn = null;
       locks.clear();
       unsubscribe();
       if (timer) clearTimeout(timer);
+      if (peersFrame) cancelAnimationFrame(peersFrame);
       socket.close();
       socketRef.current = null;
     };
@@ -256,5 +301,5 @@ export function useLive(opts: {
     [],
   );
 
-  return { peers, connected, onPointerUpdate };
+  return { peers, connected, aiStatus, onPointerUpdate };
 }

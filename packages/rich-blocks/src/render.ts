@@ -397,7 +397,28 @@ async function drawMath(root: HTMLElement, options: MarkdownOptions, diagrams: s
 }
 
 /** Renders Markdown to a self-contained SVG laid out at `options.width`. */
+const renderCache = new Map<string, Rendered>();
+const MAX_RENDER_CACHE = 40;
+let sharedStyle: HTMLStyleElement | null = null;
+
+function ensureStyle(cssText: string): HTMLStyleElement {
+  if (!sharedStyle?.isConnected) {
+    sharedStyle = document.createElement("style");
+    sharedStyle.dataset.sabboraMd = "true";
+    document.head.append(sharedStyle);
+  }
+  if (sharedStyle.textContent !== cssText) sharedStyle.textContent = cssText;
+  return sharedStyle;
+}
+
 export async function renderMarkdown(source: string, options: MarkdownOptions): Promise<Rendered> {
+  const cacheKey = `${options.width}|${options.height ?? ""}|${options.fontSize}|${options.color}|${options.look}|${options.dir}|${source}`;
+  const cached = renderCache.get(cacheKey);
+  if (cached) {
+    renderCache.delete(cacheKey);
+    renderCache.set(cacheKey, cached);
+    return cached;
+  }
   const html = markdownToHtml(source, options.dir);
   const arabic = ARABIC_CHARS.test(source);
   const hasCode = /<code/.test(html);
@@ -415,13 +436,11 @@ export async function renderMarkdown(source: string, options: MarkdownOptions): 
       : "SabMdHand,SabMdArabicHand,SabMdArabic,sans-serif";
   await ensureFaces(needs);
 
-  const style = document.createElement("style");
-  style.textContent = css(options, body);
+  ensureStyle(css(options, body));
   const root = document.createElement("div");
   root.className = "sab-md";
   root.dir = options.dir;
   root.innerHTML = html; // sanitized by markdownToHtml (GitHub's allowlist)
-  document.head.append(style);
   document.body.append(root);
   try {
     await document.fonts.ready;
@@ -453,15 +472,20 @@ export async function renderMarkdown(source: string, options: MarkdownOptions): 
             .join("")}`
         : "";
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${h}" viewBox="0 0 ${width} ${h}"><style>${faces.join("")}</style>${drawn}${more}</svg>`;
-    return {
+    const rendered: Rendered = {
       svg,
       width,
       height: h,
       hotspots: hotspots.filter((x) => x.rect.y < h), // spots that were cut can't be clicked
     };
+    if (renderCache.size >= MAX_RENDER_CACHE) {
+      const oldest = renderCache.keys().next().value;
+      if (oldest) renderCache.delete(oldest);
+    }
+    renderCache.set(cacheKey, rendered);
+    return rendered;
   } finally {
     root.remove();
-    style.remove();
   }
 }
 

@@ -9,6 +9,11 @@ export const DIAGRAM_LANGS: Record<string, string> = {
   mermaid: "Mermaid",
   plantuml: "PlantUML",
   puml: "PlantUML",
+  d2: "D2",
+  dot: "Graphviz",
+  graphviz: "Graphviz",
+  c4plantuml: "C4 PlantUML",
+  erd: "ERD",
 };
 export const DIAGRAM_SELECTOR = Object.keys(DIAGRAM_LANGS)
   .map((l) => `pre > code.language-${l}`)

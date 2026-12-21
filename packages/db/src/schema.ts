@@ -125,6 +125,10 @@ export const apiTokens = pgTable(
     scope: text("scope").$type<"read" | "write">().notNull(),
     /** the first characters, so people can tell their tokens apart */
     prefix: text("prefix").notNull(),
+    /** Optional scope limits (null = unrestricted within user's own access). */
+    allowedSpaceIds: jsonb("allowed_space_ids").$type<string[] | null>(),
+    allowedCollectionIds: jsonb("allowed_collection_ids").$type<string[] | null>(),
+    allowedSceneIds: jsonb("allowed_scene_ids").$type<string[] | null>(),
     expiresAt: ts("expires_at").notNull(),
     lastUsedAt: ts("last_used_at"),
     revokedAt: ts("revoked_at"),
@@ -190,6 +194,17 @@ export const auditLogs = pgTable(
 
 // ── Phase 1: folders, boards, files (spec 04 §8, PLAN §3) ──
 
+/** Optional folder-level design rules inherited by boards and read by AI/MCP. */
+export type FolderStyleDefaults = {
+  colors?: Record<string, string>;
+  font?: "hand" | "normal" | "code";
+  dir?: "auto" | "ltr" | "rtl";
+  look?: "hand-drawn" | "clean";
+  gridSize?: number;
+  scale?: { pxPerUnit: number; unit: string };
+  naming?: string;
+};
+
 /** Folders inside a space. Nested via parentId. */
 export const collections = pgTable(
   "collections",
@@ -200,6 +215,8 @@ export const collections = pgTable(
       .references(() => spaces.id, { onDelete: "cascade" }),
     parentId: text("parent_id"),
     name: text("name").notNull(),
+    rulesMd: text("rules_md"),
+    styleDefaults: jsonb("style_defaults").$type<FolderStyleDefaults>().notNull().default({}),
     createdBy: text("created_by").references(() => users.id, { onDelete: "set null" }),
     createdAt: createdAt(),
     deletedAt: ts("deleted_at"),
@@ -396,4 +413,83 @@ export const shareLinks = pgTable(
     uniqueIndex("share_links_token_uq").on(t.tokenHash),
     index("share_links_scene_idx").on(t.sceneId),
   ],
+);
+
+// ── AI Workspace, Checkpoints, Backlinks, FTS, and Templates ──
+
+/** Checkpoints and version history snapshots for a board (P3.3 + AI rollback). */
+export const sceneVersions = pgTable(
+  "scene_versions",
+  {
+    id: text("id").primaryKey(),
+    sceneId: text("scene_id")
+      .notNull()
+      .references(() => scenes.id, { onDelete: "cascade" }),
+    label: text("label").notNull(),
+    source: text("source").$type<"manual" | "auto" | "ai">().notNull().default("manual"),
+    data: jsonb("data").$type<SceneData>().notNull(),
+    actorId: text("actor_id").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => [index("scene_versions_scene_created_idx").on(t.sceneId, t.createdAt)],
+);
+
+/** Extracted links between boards/elements/notes for fast backlinks and graph view. */
+export const sceneLinks = pgTable(
+  "scene_links",
+  {
+    id: text("id").primaryKey(),
+    fromSceneId: text("from_scene_id")
+      .notNull()
+      .references(() => scenes.id, { onDelete: "cascade" }),
+    fromElementId: text("from_element_id"),
+    toSceneId: text("to_scene_id")
+      .notNull()
+      .references(() => scenes.id, { onDelete: "cascade" }),
+    toElementId: text("to_element_id"),
+    kind: text("kind").$type<"board" | "element" | "note">().notNull().default("board"),
+    updatedAt: ts("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    index("scene_links_from_idx").on(t.fromSceneId),
+    index("scene_links_to_idx").on(t.toSceneId),
+  ],
+);
+
+/** Full-text search index (built-in Postgres `simple` config works for Arabic + English). */
+export const sceneSearchIndex = pgTable(
+  "scene_search_index",
+  {
+    sceneId: text("scene_id")
+      .notNull()
+      .references(() => scenes.id, { onDelete: "cascade" }),
+    itemKey: text("item_key").notNull(),
+    elementId: text("element_id"),
+    sourceKind: text("source_kind").$type<"title" | "text" | "markdown" | "note">().notNull(),
+    content: text("content").notNull(),
+    updatedAt: ts("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.sceneId, t.itemKey] }),
+    index("scene_search_tsv_idx").using("gin", sql`to_tsvector('simple', ${t.content})`),
+  ],
+);
+
+/** Reusable board templates and element components (P3.5). */
+export const templates = pgTable(
+  "templates",
+  {
+    id: text("id").primaryKey(),
+    spaceId: text("space_id").references(() => spaces.id, { onDelete: "cascade" }),
+    kind: text("kind").$type<"template" | "component">().notNull(),
+    name: text("name").notNull(),
+    description: text("description").notNull().default(""),
+    tags: jsonb("tags").$type<string[]>().notNull().default([]),
+    data: jsonb("data")
+      .$type<{ elements: unknown[]; appState?: Record<string, unknown> }>()
+      .notNull(),
+    createdBy: text("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => [index("templates_space_kind_idx").on(t.spaceId, t.kind)],
 );

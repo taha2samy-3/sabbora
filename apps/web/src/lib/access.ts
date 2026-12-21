@@ -1,7 +1,13 @@
 // Who can do what (spec 04 §6.4): space members, folder and board shares, groups, general
 // access. The rules live in @sabbora/shared, the loading in @sabbora/db/access (ADR 0030).
 import { type DbLike, schema } from "@sabbora/db";
-import { folderRole, type Person, sceneAccess, spaceRole } from "@sabbora/db/access";
+import {
+  batchSceneAccess,
+  folderRole,
+  type Person,
+  sceneAccess,
+  spaceRole,
+} from "@sabbora/db/access";
 import { maxRole, type Role } from "@sabbora/shared";
 import { and, eq, isNull } from "drizzle-orm";
 import { getEnv } from "./env.ts";
@@ -14,6 +20,10 @@ export const spaceRoleFor = (db: DbLike, person: Person, spaceId: string) =>
 /** The board and the person's role on it, or null (no access or deleted). */
 export const sceneForUser = (db: DbLike, person: Person, sceneId: string) =>
   sceneAccess(db, person, sceneId, getEnv().MAX_LINK_ROLE);
+
+/** Batch effective access check for many boards in constant SQL queries (no N+1). */
+export const batchScenesForUser = (db: DbLike, person: Person, sceneIds: readonly string[]) =>
+  batchSceneAccess(db, person, sceneIds, getEnv().MAX_LINK_ROLE);
 
 /** Role in a folder of a space: the space's own role, or shares on the folder or above it. */
 export async function folderRoleFor(

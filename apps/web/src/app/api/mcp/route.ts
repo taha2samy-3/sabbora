@@ -23,7 +23,14 @@ async function serve(req: Request): Promise<Response> {
   }
   if (Number(req.headers.get("content-length") ?? 0) > MAX_REQUEST_BYTES)
     return Response.json({ error: "request too large" }, { status: 413 });
-  const server = buildMcpServer({ user: actor.user, scope: actor.scope });
+  const server = buildMcpServer({
+    user: actor.user,
+    scope: actor.scope,
+    tokenId: actor.tokenId,
+    allowedSpaceIds: actor.allowedSpaceIds,
+    allowedCollectionIds: actor.allowedCollectionIds,
+    allowedSceneIds: actor.allowedSceneIds,
+  });
   const transport = new WebStandardStreamableHTTPServerTransport({
     sessionIdGenerator: undefined, // stateless: any instance answers any request
     enableJsonResponse: true,

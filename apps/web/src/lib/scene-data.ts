@@ -27,9 +27,10 @@ const PERSISTED_APP_STATE = [
 const element = z.looseObject({ id: z.string().min(1).max(100), type: z.string().min(1).max(50) });
 
 export const saveSceneSchema = z.object({
-  baseVersion: z.int().positive(),
+  baseVersion: z.int().positive().optional(),
   elements: z.array(element).max(MAX_ELEMENTS),
   appState: z.record(z.string(), z.unknown()).default({}),
+  delta: z.boolean().optional(),
 });
 
 export function pickAppState(appState: Record<string, unknown>): Record<string, unknown> {

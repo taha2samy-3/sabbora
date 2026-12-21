@@ -69,6 +69,15 @@ describe("MCP elements", () => {
     expect(imageSize(gif, "image/gif")).toEqual({ width: 10, height: 20 });
     const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 60"></svg>');
     expect(imageSize(svg, "image/svg+xml")).toEqual({ width: 120, height: 60 });
+    const svgPt = Buffer.from(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="72pt" height="36pt"></svg>',
+    );
+    expect(imageSize(svgPt, "image/svg+xml")).toEqual({ width: 96, height: 48 });
+    const avif = Buffer.alloc(24);
+    avif.write("ispe", 4, "ascii");
+    avif.writeUInt32BE(640, 12);
+    avif.writeUInt32BE(360, 16);
+    expect(imageSize(avif, "image/avif")).toEqual({ width: 640, height: 360 });
     expect(imageSize(Buffer.from([1, 2]), "image/jpeg")).toBeNull();
     expect(fitWithin({ width: 2000, height: 1000 }, 800)).toEqual({ width: 800, height: 400 });
   });

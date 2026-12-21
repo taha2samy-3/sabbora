@@ -1,5 +1,6 @@
-// The Sabbora MCP server (ADR 0034): tools an AI assistant uses to find boards, draw, write
-// Markdown with Mermaid and PlantUML, upload pictures, and leave notes, as the token's user.
+// The Sabbora MCP server (ADR 0034 + ADR 0039 + CAD/Workspace upgrades):
+// tools an AI assistant uses to explore spaces/folders, draw with AutoCAD-like precision,
+// inspect layout/text fit, write Markdown & diagrams, upload images/raw SVGs, and leave notes.
 import "server-only";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { imageMarkdown } from "@sabbora/rich-blocks/images";
@@ -8,19 +9,28 @@ import { boardLink } from "../board-links.ts";
 import { getDb } from "../db.ts";
 import { getEnv } from "../env.ts";
 import { HttpError } from "../http.ts";
-import { searchBoards } from "../link-targets.ts";
 import { noteColorSchema } from "../note-style.ts";
+import { getBoardLocation, listBoardsWithLocation } from "../workspace-ops.ts";
 import {
   type Actor,
-  addElements,
   addNote,
   boardThumbnail,
   createBoard,
   liveElements,
+  mutateBoard,
   openBoard,
   storeImage,
-  writeElements,
 } from "./board-ops.ts";
+import {
+  type DetailLevel,
+  describeElement,
+  inspectLayout,
+  metaOf,
+  rerouteBoundArrows,
+  routeArrowPoints,
+  snap,
+  withMeta,
+} from "./cad.ts";
 import {
   bump,
   type El,
@@ -33,32 +43,36 @@ import {
   text,
 } from "./elements.ts";
 import { type Box, boxesOf, boxOf, findSpot, inArea, spaceOf } from "./layout.ts";
+import { registerExtraMcpTools } from "./server-extras.ts";
+import { analyzeTextFit, smartMarkdownWidth } from "./text-metrics.ts";
 
-const INSTRUCTIONS = `Sabbora is a whiteboard (Excalidraw) with Markdown blocks and notes.
+const INSTRUCTIONS = `Sabbora is a collaborative whiteboard (Excalidraw) with spaces/folders, Markdown blocks, diagrams, and notes.
 
-Space and sizes
-- The board is endless. Coordinates are scene pixels: x grows to the right, y grows down.
-- get_board tells you what is there: every element's box (x, y, width, height), the board's
-  bounds, and free corners (space.free.right / space.free.below) where new work fits.
-- Sizes to plan with: a box 160x80 to 220x90; text is about 0.6 x font_size wide per letter and
-  1.25 x font_size tall per line (20px by default); a Markdown block is 560 wide by default and
-  as tall as its content; a diagram block about 720 wide. Keep 40-80px between things.
-- Don't guess positions next to existing work: pass at: { beside: <element id>, side: "right" |
-  "left" | "below" | "above" } and the server puts it in the nearest free spot on that side.
-- Every drawing tool answers with where things landed (x, y, width, height). Use those boxes for
-  the next step instead of recomputing.
+Workspace & folders (ALWAYS check first)
+- Before creating a board, call get_workspace_tree (or list_spaces / list_folders) to understand
+  where it belongs. Reuse an existing folder or create one with create_folder (supports nested
+  paths like "Projects/2026/Backend").
+- get_board returns location (space, folder_path, breadcrumbs, folder_rules, style_defaults).
+  Follow any folder_rules and style_defaults when drawing.
 
-Explaining with drawings
-- add_explanation puts a Markdown explanation beside any element with a dashed arrow to it.
-- Explain one idea per block, next to the drawing it is about; build left to right or top down.
-- Prompts (explain_with_drawings, draw_architecture, review_board) describe these workflows.
+Space, CAD precision & text sizing
+- Coordinates are scene pixels: x grows right, y grows down. Keep 40-80px between items.
+- Use get_board with detail: "summary" | "standard" | "cad". Use "cad" to inspect exact line
+  segments, lengths, angles, edge anchors, styles, layers, and full text-fit diagnostics.
+- Use inspect_layout after drawing to catch overlaps, cramped/overflowing Arabic or English text,
+  tall-narrow Markdown blocks, or crossing arrows.
+- Use measure_markdown before placing wide tables/code/Arabic docs to pick the cleanest width.
+- Never guess coordinates beside existing work: pass at: { beside: <element id>, side, gap }.
+- Prefer apply_board_ops when making multiple edits at once (one atomic transaction, zero flicker).
+  Pass dry_run: true to preview boxes and layout issues before modifying the board.
+- Use add_shapes with fit_text: true (expands shapes so labels fit comfortably), snap_grid, and
+  routing: "orthogonal" | "avoid" to route arrows around obstacles.
+- Use add_svg to place raw <svg>...</svg> XML directly (no base64 needed). Use upload_image for
+  raster images (mime_type is auto-detected from bytes).
 
-Content
-- Markdown blocks take GitHub Markdown. Diagrams go in fences: \`\`\`mermaid … \`\`\` or \`\`\`plantuml … \`\`\`.
-  A block shows as a picture once someone has the board open in a browser; until then its height
-  is an estimate.
-- Use add_shapes for boxes and arrows people will move and edit; Markdown or a diagram for text.
-- Link to a board as /s/<board_id>, to an object as /s/<board_id>?el=<element_id>.`;
+Content & prompts
+- Diagrams supported in fences & add_diagram: mermaid, plantuml, d2, dot/graphviz, c4plantuml, erd.
+- Prompts: explain_with_drawings, draw_architecture, review_board.`;
 
 const color = z
   .string()
@@ -110,6 +124,12 @@ const shapeInput = z.object({
   to_id: z.string().optional(),
   from_ref: z.string().optional().describe("arrow: start on a shape made earlier in this call"),
   to_ref: z.string().optional(),
+  routing: z
+    .enum(["straight", "orthogonal", "avoid"])
+    .optional()
+    .describe("arrow routing style (default straight; avoid detours around obstacles)"),
+  layer: z.string().max(60).optional(),
+  frame_id: z.string().optional(),
   link: z.string().max(2000).optional(),
 });
 
@@ -133,34 +153,6 @@ const run = async <T>(body: () => Promise<T>) => {
     return fail(e) as never;
   }
 };
-
-/** a compact view of an element for the assistant */
-function describe(e: El, labels: Map<string, string>) {
-  const cd = e.customData as { kind?: string; source?: string; pending?: boolean } | undefined;
-  const out: Record<string, unknown> = {
-    id: e.id,
-    type: cd?.kind === "rich-block" ? "markdown" : e.type,
-    x: Math.round(e.x as number),
-    y: Math.round(e.y as number),
-    width: Math.round(e.width as number),
-    height: Math.round(e.height as number),
-  };
-  if (e.type === "text") out.text = e.text;
-  if (labels.has(e.id)) out.label = labels.get(e.id);
-  if (cd?.kind === "rich-block") {
-    out.markdown = cd.source;
-    if (cd.pending) out.rendering = "waits for the board to be opened in a browser";
-  }
-  if (e.type === "arrow" || e.type === "line") {
-    out.from = (e.startBinding as { elementId?: string } | null)?.elementId;
-    out.to = (e.endBinding as { elementId?: string } | null)?.elementId;
-  }
-  if (e.strokeColor && e.strokeColor !== "#1e1e1e") out.stroke_color = e.strokeColor;
-  if (e.backgroundColor && e.backgroundColor !== "transparent")
-    out.background_color = e.backgroundColor;
-  if (e.link) out.link = e.link;
-  return out;
-}
 
 type At = z.infer<typeof atInput>;
 const boundsOfCreated = (boxes: Box[]): Box => {
@@ -206,6 +198,170 @@ function placeFor(
   return { x: pos.x, y: pos.y };
 }
 
+/** Build shape/text/arrow elements inside a single board state snapshot (reused by add_shapes & apply_board_ops). */
+function buildShapesBatch(
+  live: El[],
+  input: z.infer<typeof shapeInput>[],
+  opts: { at?: At; fitText?: boolean; snapGrid?: number; defaultLayer?: string },
+) {
+  const existing = new Map(live.map((e) => [e.id, e]));
+  const grid = opts.snapGrid ?? 0;
+  let shapes = input.map((s) => {
+    let w = s.width;
+    let h = s.height;
+    if (opts.fitText && s.text && s.type !== "text" && s.type !== "arrow" && s.type !== "line") {
+      const fit = analyzeTextFit(s.text, w ?? 160, h ?? 80, {
+        fontSize: s.font_size ?? 20,
+        font: s.font ?? "hand",
+        isLabel: true,
+      });
+      w = Math.max(w ?? 160, fit.recommended_width);
+      h = Math.max(h ?? 80, fit.recommended_height);
+    }
+    return { ...s, width: w, height: h };
+  });
+
+  if (opts.at) {
+    const parts: Box[] = shapes.flatMap((s): Box[] => {
+      if (s.points?.length) {
+        const xs = s.points.map((p) => p[0]);
+        const ys = s.points.map((p) => p[1]);
+        return [
+          {
+            x: Math.min(...xs),
+            y: Math.min(...ys),
+            width: Math.max(...xs) - Math.min(...xs),
+            height: Math.max(...ys) - Math.min(...ys),
+          },
+        ];
+      }
+      if (s.type === "arrow" || s.type === "line") return [];
+      if (s.type === "text") {
+        const m = measureText(s.text ?? "", s.font_size ?? 20, s.font ?? "hand");
+        return [{ x: s.x ?? 0, y: s.y ?? 0, width: m.width, height: m.height }];
+      }
+      return [{ x: s.x ?? 0, y: s.y ?? 0, width: s.width ?? 160, height: s.height ?? 80 }];
+    });
+    const minX = Math.min(0, ...parts.map((b) => b.x));
+    const minY = Math.min(0, ...parts.map((b) => b.y));
+    const w = Math.max(1, ...parts.map((b) => b.x + b.width)) - minX;
+    const h = Math.max(1, ...parts.map((b) => b.y + b.height)) - minY;
+    const spot = placeFor(live, w, h, { at: opts.at });
+    const dx = snap(spot.x - minX, grid);
+    const dy = snap(spot.y - minY, grid);
+    shapes = shapes.map((s) => ({
+      ...s,
+      x: s.x === undefined ? (s.points ? undefined : dx) : s.x + dx,
+      y: s.y === undefined ? (s.points ? undefined : dy) : s.y + dy,
+      points: s.points?.map(([px, py]) => [px + dx, py + dy] as [number, number]),
+    }));
+  }
+
+  const byRef = new Map<string, El>();
+  const added: El[] = [];
+  const touched = new Map<string, El>();
+  const created: ({ ref?: string; id: string; type: string; warning?: string } & Box)[] = [];
+  const obstacles = boxesOf(live as Record<string, unknown>[]);
+
+  const box = (id?: string, ref?: string) => {
+    const found = (ref ? byRef.get(ref) : undefined) ?? (id ? existing.get(id) : undefined);
+    if ((id || ref) && !found) throw new HttpError(400, `no element ${ref ? `ref ${ref}` : id}`);
+    return found as unknown as
+      | { id: string; x: number; y: number; width: number; height: number }
+      | undefined;
+  };
+
+  for (const s of shapes) {
+    const style = {
+      strokeColor: s.stroke_color,
+      backgroundColor: s.background_color,
+      fillStyle: s.fill_style,
+      strokeStyle: s.stroke_style,
+      strokeWidth: s.stroke_width,
+      roughness: s.roughness,
+    };
+    let made: El;
+    let warning: string | undefined;
+    const elLayer = s.layer ?? opts.defaultLayer;
+
+    if (s.type === "arrow" || s.type === "line") {
+      const from = box(s.from_id, s.from_ref);
+      const to = box(s.to_id, s.to_ref);
+      if ((from && !to) || (!from && to))
+        throw new HttpError(400, "give both ends (from and to), or points");
+      let routedPts = s.points;
+      if (!routedPts && from && to && s.routing && s.routing !== "straight") {
+        const otherBoxes = [
+          ...obstacles,
+          ...[...byRef.values()]
+            .filter(
+              (x) => x.id !== from.id && x.id !== to.id && x.type !== "arrow" && x.type !== "line",
+            )
+            .map((x) => boxOf(x as Record<string, unknown>)),
+        ];
+        routedPts = routeArrowPoints(from, to, s.routing, otherBoxes);
+      }
+      made = linear(s.type, { points: routedPts, from, to, style }) as unknown as El;
+      if (s.routing && s.routing !== "straight" && s.type === "arrow") made.elbowed = true;
+      if (from && to) {
+        for (const b of [from, to]) {
+          const target = b as unknown as El;
+          const nextBound = [
+            ...((target.boundElements as unknown[]) ?? []),
+            { id: made.id, type: "arrow" },
+          ];
+          target.boundElements = nextBound;
+          if (existing.has(target.id)) touched.set(target.id, target);
+        }
+      }
+    } else if (s.type === "text") {
+      if (!s.text) throw new HttpError(400, "a text element needs text");
+      const tx = snap(s.x ?? 0, grid);
+      const ty = snap(s.y ?? 0, grid);
+      made = text(s.text, tx, ty, {
+        fontSize: s.font_size,
+        font: s.font,
+        color: s.stroke_color,
+      }) as unknown as El;
+    } else {
+      const sx = snap(s.x ?? 0, grid);
+      const sy = snap(s.y ?? 0, grid);
+      const sw = snap(s.width ?? 160, grid) || 160;
+      const sh = snap(s.height ?? 80, grid) || 80;
+      const shEl = shape(s.type, sx, sy, sw, sh, style);
+      made = shEl as unknown as El;
+      if (s.text) {
+        const fit = analyzeTextFit(s.text, sw, sh, {
+          fontSize: s.font_size ?? 20,
+          font: s.font ?? "hand",
+          isLabel: true,
+        });
+        if (fit.overflow || fit.cramped) warning = fit.reason;
+        const lbl = label(shEl, s.text, s.font_size) as unknown as El;
+        added.push(withMeta(lbl, { layer: elLayer, owner: "ai" }));
+      }
+    }
+    if (s.link) made.link = s.link;
+    if (s.frame_id) made.frameId = s.frame_id;
+    made = withMeta(made, { layer: elLayer, owner: "ai" });
+    added.push(made);
+    if (s.ref) byRef.set(s.ref, made);
+    created.push({
+      ref: s.ref,
+      id: made.id,
+      type: s.type,
+      ...rounded(boxOf(made as Record<string, unknown>)),
+      ...(warning ? { warning } : {}),
+    });
+  }
+
+  const order = (e: El) =>
+    e.type === "text" && e.containerId ? 1 : e.type === "arrow" || e.type === "line" ? 2 : 0;
+  added.sort((a, b) => order(a) - order(b));
+  const changed = [...touched.values()].map((el) => bump(el, { boundElements: el.boundElements }));
+  return { added, changed, created };
+}
+
 export function buildMcpServer(actor: Actor) {
   const db = getDb();
   const appUrl = getEnv().APP_URL;
@@ -216,48 +372,93 @@ export function buildMcpServer(actor: Actor) {
 
   server.registerTool(
     "whoami",
-    { description: "Who this token acts as, and whether it can change boards.", inputSchema: {} },
-    async () => json({ name: actor.user.name, email: actor.user.email, access: actor.scope }),
+    {
+      description:
+        "Who this token acts as, whether it can change boards, and any folder/board scope limits.",
+      inputSchema: {},
+    },
+    async () =>
+      json({
+        name: actor.user.name,
+        email: actor.user.email,
+        access: actor.scope,
+        scoped: Boolean(
+          actor.allowedSpaceIds?.length ||
+            actor.allowedCollectionIds?.length ||
+            actor.allowedSceneIds?.length,
+        ),
+        allowed_space_ids: actor.allowedSpaceIds ?? null,
+        allowed_collection_ids: actor.allowedCollectionIds ?? null,
+        allowed_scene_ids: actor.allowedSceneIds ?? null,
+      }),
   );
 
   server.registerTool(
     "list_boards",
     {
-      description: "Boards you can open, newest first. Filter by words in the title.",
-      inputSchema: { query: z.string().max(100).optional() },
+      description:
+        "Boards you can open, newest first, with full location (space_id, folder_id, folder_path, role). Filter by query, space_id, folder_id, or path.",
+      inputSchema: {
+        query: z.string().max(100).optional(),
+        space_id: z.string().optional(),
+        folder_id: z.string().optional(),
+        path: z.string().max(500).optional(),
+        include_subfolders: z.boolean().optional(),
+        limit: z.number().int().min(1).max(200).optional(),
+      },
       annotations: { readOnlyHint: true },
     },
-    async ({ query }) =>
-      run(async () => {
-        const boards = await searchBoards(db, actor.user, query ?? "", 50);
-        return json(
-          boards.map((b) => ({
-            id: b.id,
-            title: b.label,
-            space: b.detail,
-            url: boardLink(appUrl, b.id),
-          })),
-        );
-      }),
+    async ({ query, space_id, folder_id, path, include_subfolders, limit }) =>
+      run(async () =>
+        json(
+          await listBoardsWithLocation(db, actor, {
+            query,
+            spaceId: space_id,
+            folderId: folder_id,
+            path,
+            includeSubfolders: include_subfolders,
+            limit,
+          }),
+        ),
+      ),
   );
 
   server.registerTool(
     "create_board",
     {
-      description: "Create a board in your personal space, or in a folder you can edit.",
-      inputSchema: { title: z.string().min(1).max(200), folder_id: z.string().optional() },
+      description:
+        "Create a board in your personal space, a shared space, or a folder (by folder_id or folder_path like 'Projects/2026/Auth').",
+      inputSchema: {
+        title: z.string().min(1).max(200),
+        folder_id: z.string().optional(),
+        space_id: z.string().optional(),
+        folder_path: z.string().max(500).optional(),
+        create_missing_folders: z.boolean().optional().describe("default true"),
+      },
     },
-    async ({ title, folder_id }) =>
-      run(async () => json(await createBoard(db, actor, title, folder_id))),
+    async ({ title, folder_id, space_id, folder_path, create_missing_folders }) =>
+      run(async () =>
+        json(
+          await createBoard(db, actor, title, folder_id, {
+            spaceId: space_id,
+            folderPath: folder_path,
+            createMissingFolders: create_missing_folders,
+          }),
+        ),
+      ),
   );
 
   server.registerTool(
     "get_board",
     {
       description:
-        "What is on a board and where: every element with its id, type, box (x, y, width, height), text, label, Markdown and arrow ends; the board's bounds; and free corners to put new work. Read it before you add or change things. On a big board, pass area to look at one region.",
+        "What is on a board, where it lives (space, folder_path, rules), every element's box/text/label/Markdown/arrow ends, bounds, and free corners. Use detail: 'cad' for full segment lengths, angles, edge anchors, styles, layers, and text-fit diagnostics.",
       inputSchema: {
         board_id: z.string(),
+        detail: z.enum(["summary", "standard", "cad"]).optional().describe("default standard"),
+        layer: z.string().max(60).optional().describe("filter to one logical layer"),
+        offset: z.number().int().min(0).optional(),
+        limit: z.number().int().min(1).max(1000).optional(),
         area: z
           .object({
             x: z.number(),
@@ -270,26 +471,34 @@ export function buildMcpServer(actor: Actor) {
       },
       annotations: { readOnlyHint: true },
     },
-    async ({ board_id, area }) =>
+    async ({ board_id, detail, layer, offset, limit, area }) =>
       run(async () => {
         const { scene, role } = await openBoard(db, actor, board_id);
+        const location = await getBoardLocation(db, scene);
         const live = liveElements(scene);
         const labels = new Map<string, string>();
         for (const e of live)
           if (e.type === "text" && e.containerId)
             labels.set(e.containerId as string, e.text as string);
-        const all = live.filter((e) => !(e.type === "text" && e.containerId));
-        const shown = area
-          ? all.filter((e) => inArea(boxOf(e as Record<string, unknown>), area))
-          : all;
+        let all = live.filter((e) => !(e.type === "text" && e.containerId));
+        if (layer) all = all.filter((e) => (metaOf(e).layer ?? "default") === layer);
+        if (area) all = all.filter((e) => inArea(boxOf(e as Record<string, unknown>), area));
+        const start = offset ?? 0;
+        const pageSize = limit ?? 500;
+        const page = all.slice(start, start + pageSize);
+        const mode: DetailLevel = detail ?? "standard";
         return json({
           id: scene.id,
           title: scene.title,
           your_role: role,
           url: boardLink(appUrl, scene.id),
+          location,
           space: spaceOf(boxesOf(live as Record<string, unknown>[])),
-          element_count: shown.length,
-          elements: shown.slice(0, 1000).map((e) => describe(e, labels)),
+          element_count: all.length,
+          offset: start,
+          returned: page.length,
+          truncated: start + page.length < all.length,
+          elements: page.map((e, idx) => describeElement(e, labels, mode, start + idx)),
         });
       }),
   );
@@ -298,134 +507,58 @@ export function buildMcpServer(actor: Actor) {
     "add_shapes",
     {
       description:
-        "Draw shapes, text, arrows and lines. A shape with `text` gets a centered label. Arrows connect elements with from_id/to_id (existing) or from_ref/to_ref (made in this call), and stay attached when they move. With `at`, x/y of the shapes are relative to each other and the whole group moves to a free spot beside that element. The answer lists each element's box.",
+        "Draw shapes, text, arrows and lines atomically. Supports `fit_text` (expands shapes so labels fit comfortably), `snap_grid`, `routing` ('straight' | 'orthogonal' | 'avoid'), `layer`, `at`, and `dry_run`.",
       inputSchema: {
         board_id: z.string(),
         shapes: z.array(shapeInput).min(1).max(200),
         at: atInput.optional(),
+        fit_text: z.boolean().optional(),
+        snap_grid: z.number().min(1).max(100).optional(),
+        layer: z.string().max(60).optional(),
+        dry_run: z.boolean().optional(),
       },
     },
-    async ({ board_id, shapes: input, at }) =>
-      run(async () => {
-        const { scene } = await openBoard(db, actor, board_id, "edit");
-        const live = liveElements(scene);
-        const existing = new Map(live.map((e) => [e.id, e]));
-        let shapes = input;
-        if (at) {
-          // the group's own box, then shift every coordinate into the free spot
-          const parts: Box[] = input.flatMap((s): Box[] => {
-            if (s.points?.length) {
-              const xs = s.points.map((p) => p[0]);
-              const ys = s.points.map((p) => p[1]);
-              return [
-                {
-                  x: Math.min(...xs),
-                  y: Math.min(...ys),
-                  width: Math.max(...xs) - Math.min(...xs),
-                  height: Math.max(...ys) - Math.min(...ys),
+    async ({ board_id, shapes: input, at, fit_text, snap_grid, layer, dry_run }) =>
+      run(async () =>
+        json(
+          await mutateBoard(
+            db,
+            actor,
+            board_id,
+            "add_shapes",
+            async ({ live }) => {
+              const built = buildShapesBatch(live, input, {
+                at,
+                fitText: fit_text,
+                snapGrid: snap_grid,
+                defaultLayer: layer,
+              });
+              const warnings = built.created
+                .filter((c) => c.warning)
+                .map((c) => ({ id: c.id, warning: c.warning }));
+              return {
+                added: built.added,
+                changed: built.changed,
+                result: {
+                  dry_run: Boolean(dry_run),
+                  created: built.created,
+                  element_ids: built.added.map((e) => e.id),
+                  group: rounded(boundsOfCreated(built.created)),
+                  ...(warnings.length ? { warnings } : {}),
                 },
-              ];
-            }
-            if (s.type === "arrow" || s.type === "line") return [];
-            if (s.type === "text") {
-              const m = measureText(s.text ?? "", s.font_size ?? 20);
-              return [{ x: s.x ?? 0, y: s.y ?? 0, width: m.width, height: m.height }];
-            }
-            return [{ x: s.x ?? 0, y: s.y ?? 0, width: s.width ?? 160, height: s.height ?? 80 }];
-          });
-          const minX = Math.min(0, ...parts.map((b) => b.x));
-          const minY = Math.min(0, ...parts.map((b) => b.y));
-          const w = Math.max(1, ...parts.map((b) => b.x + b.width)) - minX;
-          const h = Math.max(1, ...parts.map((b) => b.y + b.height)) - minY;
-          const spot = placeFor(live, w, h, { at });
-          const dx = spot.x - minX;
-          const dy = spot.y - minY;
-          shapes = input.map((s) => ({
-            ...s,
-            x: s.x === undefined ? (s.points ? undefined : dx) : s.x + dx,
-            y: s.y === undefined ? (s.points ? undefined : dy) : s.y + dy,
-            points: s.points?.map(([px, py]) => [px + dx, py + dy] as [number, number]),
-          }));
-        }
-        const byRef = new Map<string, El>();
-        const out: El[] = [];
-        const touched = new Set<string>(); // existing elements that gained an arrow
-        const created: ({ ref?: string; id: string; type: string } & Box)[] = [];
-        const box = (id?: string, ref?: string) => {
-          const found = (ref ? byRef.get(ref) : undefined) ?? (id ? existing.get(id) : undefined);
-          if ((id || ref) && !found)
-            throw new HttpError(400, `no element ${ref ? `ref ${ref}` : id}`);
-          return found as unknown as
-            | { id: string; x: number; y: number; width: number; height: number }
-            | undefined;
-        };
-        for (const s of shapes) {
-          const style = {
-            strokeColor: s.stroke_color,
-            backgroundColor: s.background_color,
-            fillStyle: s.fill_style,
-            strokeStyle: s.stroke_style,
-            strokeWidth: s.stroke_width,
-            roughness: s.roughness,
-          };
-          let made: El;
-          if (s.type === "arrow" || s.type === "line") {
-            const from = box(s.from_id, s.from_ref);
-            const to = box(s.to_id, s.to_ref);
-            if ((from && !to) || (!from && to))
-              throw new HttpError(400, "give both ends (from and to), or points");
-            made = linear(s.type, { points: s.points, from, to, style }) as unknown as El;
-            if (from && to)
-              for (const b of [from, to]) {
-                const target = b as unknown as El;
-                target.boundElements = [
-                  ...((target.boundElements as unknown[]) ?? []),
-                  { id: made.id, type: "arrow" },
-                ];
-                if (existing.has(target.id)) touched.add(target.id);
-              }
-          } else if (s.type === "text") {
-            if (!s.text) throw new HttpError(400, "a text element needs text");
-            made = text(s.text, s.x ?? 0, s.y ?? 0, {
-              fontSize: s.font_size,
-              font: s.font,
-              color: s.stroke_color,
-            }) as unknown as El;
-          } else {
-            const sh = shape(s.type, s.x ?? 0, s.y ?? 0, s.width ?? 160, s.height ?? 80, style);
-            made = sh as unknown as El;
-            if (s.text) out.push(label(sh, s.text, s.font_size) as unknown as El);
-          }
-          if (s.link) made.link = s.link;
-          out.push(made);
-          if (s.ref) byRef.set(s.ref, made);
-          created.push({
-            ref: s.ref,
-            id: made.id,
-            type: s.type,
-            ...rounded(boxOf(made as Record<string, unknown>)),
-          });
-        }
-        // shapes before their labels and arrows, so the labels sit on top
-        const order = (e: El) =>
-          e.type === "text" && e.containerId ? 1 : e.type === "arrow" || e.type === "line" ? 2 : 0;
-        const fresh = out.filter((e) => !existing.has(e.id)).sort((a, b) => order(a) - order(b));
-        const placed = await addElements(db, actor, board_id, fresh);
-        const changed = [...touched].map((id) => bump(existing.get(id) as El, {}));
-        if (changed.length) await writeElements(db, actor, board_id, changed);
-        return json({
-          created,
-          element_ids: placed.map((e) => e.id),
-          group: rounded(boundsOfCreated(created)),
-        });
-      }),
+              };
+            },
+            { dryRun: dry_run },
+          ),
+        ),
+      ),
   );
 
   server.registerTool(
     "update_elements",
     {
       description:
-        "Change elements: move, resize, recolor, retext, relink. For a shape, `text` changes its label. For a Markdown block, `markdown` changes its source.",
+        "Change elements: move, resize, recolor, retext, relink, or move between layers. Auto-recenters labels inside resized shapes, resizes text elements, reroutes bound arrows, and returns updated boxes + warnings.",
       inputSchema: {
         board_id: z.string(),
         updates: z
@@ -440,75 +573,186 @@ export function buildMcpServer(actor: Actor) {
               markdown: z.string().max(100_000).optional(),
               stroke_color: color.optional(),
               background_color: color.optional(),
+              layer: z.string().max(60).optional(),
+              locked: z.boolean().optional(),
+              fit_container: z.boolean().optional(),
               link: z.string().max(2000).nullable().optional(),
             }),
           )
           .min(1)
           .max(200),
+        dry_run: z.boolean().optional(),
       },
     },
-    async ({ board_id, updates }) =>
-      run(async () => {
-        const { scene } = await openBoard(db, actor, board_id, "edit");
-        const live = new Map(liveElements(scene).map((e) => [e.id, e]));
-        const out = new Map<string, El>();
-        const get = (id: string) => out.get(id) ?? live.get(id);
-        for (const u of updates) {
-          const e = get(u.id);
-          if (!e) throw new HttpError(404, `no element ${u.id}`);
-          const patch: Record<string, unknown> = {};
-          if (u.x !== undefined) patch.x = u.x;
-          if (u.y !== undefined) patch.y = u.y;
-          if (u.width !== undefined) patch.width = u.width;
-          if (u.height !== undefined) patch.height = u.height;
-          if (u.stroke_color) patch.strokeColor = u.stroke_color;
-          if (u.background_color) patch.backgroundColor = u.background_color;
-          if (u.link !== undefined) patch.link = u.link;
-          const cd = e.customData as
-            | { kind?: string; options?: Record<string, unknown> }
-            | undefined;
-          if (u.markdown !== undefined) {
-            if (cd?.kind !== "rich-block")
-              throw new HttpError(400, `${u.id} is not a Markdown block`);
-            patch.customData = { ...cd, source: u.markdown, pending: true };
-          }
-          if (u.width !== undefined && cd?.kind === "rich-block")
-            patch.customData = {
-              ...((patch.customData as object) ?? cd),
-              options: { ...cd.options, width: u.width },
-              pending: true,
-            };
-          if (u.text !== undefined && e.type === "text")
-            Object.assign(patch, { text: u.text, originalText: u.text });
-          out.set(e.id, bump(e, patch));
-          // a shape's label follows it: new text, and the same move
-          const lbl = [...live.values()].find((t) => t.type === "text" && t.containerId === e.id);
-          const dx = (u.x ?? (e.x as number)) - (e.x as number);
-          const dy = (u.y ?? (e.y as number)) - (e.y as number);
-          if (u.text !== undefined && e.type !== "text") {
-            if (lbl)
-              out.set(lbl.id, bump(get(lbl.id) as El, { text: u.text, originalText: u.text }));
-            else {
-              const sh = out.get(e.id) as unknown as Parameters<typeof label>[0];
-              out.set(e.id, sh as unknown as El);
-              const t = label(sh, u.text) as unknown as El;
-              out.set(t.id, t);
-            }
-          } else if (lbl && (dx || dy)) {
-            const l = get(lbl.id) as El;
-            out.set(lbl.id, bump(l, { x: (l.x as number) + dx, y: (l.y as number) + dy }));
-          }
-        }
-        const fresh = [...out.values()].filter((e) => !live.has(e.id));
-        if (fresh.length) await addElements(db, actor, board_id, fresh);
-        await writeElements(
-          db,
-          actor,
-          board_id,
-          [...out.values()].filter((e) => live.has(e.id)),
-        );
-        return json({ updated: updates.map((u) => u.id) });
-      }),
+    async ({ board_id, updates, dry_run }) =>
+      run(async () =>
+        json(
+          await mutateBoard(
+            db,
+            actor,
+            board_id,
+            "update_elements",
+            async ({ live }) => {
+              const liveMap = new Map(live.map((e) => [e.id, e]));
+              const out = new Map<string, El>();
+              const added: El[] = [];
+              const movedOrResized = new Set<string>();
+              const warnings: { id: string; warning: string }[] = [];
+              const get = (id: string) => out.get(id) ?? liveMap.get(id);
+
+              for (const u of updates) {
+                const e = get(u.id);
+                if (!e) throw new HttpError(404, `no element ${u.id}`);
+                const patch: Record<string, unknown> = {};
+                let nextW = u.width ?? ((e.width as number) || 0);
+                let nextH = u.height ?? ((e.height as number) || 0);
+                if (u.x !== undefined) patch.x = u.x;
+                if (u.y !== undefined) patch.y = u.y;
+                if (u.width !== undefined) patch.width = u.width;
+                if (u.height !== undefined) patch.height = u.height;
+                if (u.stroke_color) patch.strokeColor = u.stroke_color;
+                if (u.background_color) patch.backgroundColor = u.background_color;
+                if (u.locked !== undefined) patch.locked = u.locked;
+                if (u.link !== undefined) patch.link = u.link;
+
+                const cd = e.customData as
+                  | {
+                      kind?: string;
+                      options?: Record<string, unknown>;
+                      sabbora?: Record<string, unknown>;
+                    }
+                  | undefined;
+                if (u.markdown !== undefined) {
+                  if (cd?.kind !== "rich-block")
+                    throw new HttpError(400, `${u.id} is not a Markdown block`);
+                  patch.customData = { ...cd, source: u.markdown, pending: true };
+                }
+                if (u.width !== undefined && cd?.kind === "rich-block") {
+                  patch.customData = {
+                    ...((patch.customData as object) ?? cd),
+                    options: { ...cd.options, width: u.width },
+                    pending: true,
+                  };
+                }
+                if (u.text !== undefined && e.type === "text") {
+                  const m = measureText(u.text, (e.fontSize as number) ?? 20);
+                  Object.assign(patch, {
+                    text: u.text,
+                    originalText: u.text,
+                    width: u.width ?? m.width,
+                    height: u.height ?? m.height,
+                  });
+                }
+                if (
+                  u.fit_container &&
+                  e.type !== "text" &&
+                  e.type !== "arrow" &&
+                  e.type !== "line"
+                ) {
+                  const lblEl = live.find((t) => t.type === "text" && t.containerId === e.id);
+                  const txt = u.text ?? (lblEl?.text as string | undefined);
+                  if (txt) {
+                    const fit = analyzeTextFit(txt, nextW, nextH, { isLabel: true });
+                    nextW = Math.max(nextW, fit.recommended_width);
+                    nextH = Math.max(nextH, fit.recommended_height);
+                    patch.width = nextW;
+                    patch.height = nextH;
+                  }
+                }
+
+                let updatedEl = bump(e, patch);
+                if (u.layer !== undefined) updatedEl = withMeta(updatedEl, { layer: u.layer });
+                out.set(e.id, updatedEl);
+                liveMap.set(e.id, updatedEl);
+
+                if (
+                  u.x !== undefined ||
+                  u.y !== undefined ||
+                  u.width !== undefined ||
+                  u.height !== undefined ||
+                  u.fit_container
+                ) {
+                  movedOrResized.add(e.id);
+                }
+
+                // Recenter/update bound label inside shapes
+                const lbl = [...liveMap.values()].find(
+                  (t) => t.type === "text" && t.containerId === e.id,
+                );
+                if (u.text !== undefined && e.type !== "text") {
+                  const size = measureText(u.text, 20);
+                  const nx =
+                    (updatedEl.x as number) + ((updatedEl.width as number) - size.width) / 2;
+                  const ny =
+                    (updatedEl.y as number) + ((updatedEl.height as number) - size.height) / 2;
+                  const fit = analyzeTextFit(
+                    u.text,
+                    updatedEl.width as number,
+                    updatedEl.height as number,
+                    { isLabel: true },
+                  );
+                  if (fit.overflow || fit.cramped)
+                    warnings.push({ id: e.id, warning: fit.reason ?? "label cramped" });
+                  if (lbl) {
+                    const lUp = bump(lbl, {
+                      text: u.text,
+                      originalText: u.text,
+                      x: nx,
+                      y: ny,
+                      width: size.width,
+                      height: size.height,
+                    });
+                    out.set(lbl.id, lUp);
+                    liveMap.set(lbl.id, lUp);
+                  } else {
+                    const sh = updatedEl as unknown as Parameters<typeof label>[0];
+                    const t = withMeta(label(sh, u.text) as unknown as El, { owner: "ai" });
+                    added.push(t);
+                    out.set(e.id, sh as unknown as El);
+                  }
+                } else if (lbl && movedOrResized.has(e.id)) {
+                  const lUp = bump(lbl, {
+                    x:
+                      (updatedEl.x as number) +
+                      ((updatedEl.width as number) - (lbl.width as number)) / 2,
+                    y:
+                      (updatedEl.y as number) +
+                      ((updatedEl.height as number) - (lbl.height as number)) / 2,
+                  });
+                  out.set(lbl.id, lUp);
+                  liveMap.set(lbl.id, lUp);
+                }
+              }
+
+              // Re-route every arrow bound to moved/resized elements
+              const rerouted = movedOrResized.size
+                ? rerouteBoundArrows([...liveMap.values()], movedOrResized).map((a) => bump(a, {}))
+                : [];
+              for (const a of rerouted) out.set(a.id, a);
+
+              return {
+                added,
+                changed: [...out.values()],
+                result: {
+                  dry_run: Boolean(dry_run),
+                  updated: updates.map((u) => u.id),
+                  rerouted_arrows: rerouted.map((a) => a.id),
+                  updated_boxes: Object.fromEntries(
+                    updates.map((u) => [
+                      u.id,
+                      rounded(
+                        boxOf((out.get(u.id) ?? liveMap.get(u.id)) as Record<string, unknown>),
+                      ),
+                    ]),
+                  ),
+                  ...(warnings.length ? { warnings } : {}),
+                },
+              };
+            },
+            { dryRun: dry_run },
+          ),
+        ),
+      ),
   );
 
   server.registerTool(
@@ -519,16 +763,138 @@ export function buildMcpServer(actor: Actor) {
       annotations: { destructiveHint: true },
     },
     async ({ board_id, ids }) =>
-      run(async () => {
-        const { scene } = await openBoard(db, actor, board_id, "edit");
-        const live = liveElements(scene);
-        const gone = new Set(ids);
-        for (const e of live)
-          if (e.containerId && gone.has(e.containerId as string)) gone.add(e.id);
-        const out = live.filter((e) => gone.has(e.id)).map((e) => bump(e, { isDeleted: true }));
-        await writeElements(db, actor, board_id, out);
-        return json({ deleted: out.map((e) => e.id) });
-      }),
+      run(async () =>
+        json(
+          await mutateBoard(db, actor, board_id, "delete_elements", async ({ live }) => {
+            const gone = new Set(ids);
+            for (const e of live)
+              if (e.containerId && gone.has(e.containerId as string)) gone.add(e.id);
+            const changed = live
+              .filter((e) => gone.has(e.id))
+              .map((e) => bump(e, { isDeleted: true }));
+            return { changed, result: { deleted: changed.map((e) => e.id) } };
+          }),
+        ),
+      ),
+  );
+
+  /** Atomic multi-operation batch: one queue slot, one DB transaction, one realtime broadcast. */
+  server.registerTool(
+    "apply_board_ops",
+    {
+      description:
+        "Execute multiple shapes, updates, deletes, and Markdown blocks in ONE atomic transaction with optional checkpoint & dry_run preview (zero flicker, fastest for heavy AI workflows).",
+      inputSchema: {
+        board_id: z.string(),
+        checkpoint_label: z
+          .string()
+          .max(200)
+          .optional()
+          .describe("save a rollback checkpoint first"),
+        dry_run: z.boolean().optional(),
+        snap_grid: z.number().min(1).max(100).optional(),
+        fit_text: z.boolean().optional(),
+        layer: z.string().max(60).optional(),
+        shapes: z.array(shapeInput).max(200).optional(),
+        markdown_blocks: z
+          .array(
+            z.object({
+              markdown: z.string().min(1).max(100_000),
+              x: z.number().optional(),
+              y: z.number().optional(),
+              at: atInput.optional(),
+              width: z.number().min(240).max(1600).optional(),
+              look: z.enum(["hand-drawn", "clean"]).optional(),
+              dir: z.enum(["auto", "ltr", "rtl"]).optional(),
+              layer: z.string().max(60).optional(),
+            }),
+          )
+          .max(40)
+          .optional(),
+        delete_ids: z.array(z.string()).max(200).optional(),
+      },
+    },
+    async (a) =>
+      run(async () =>
+        json(
+          await mutateBoard(
+            db,
+            actor,
+            a.board_id,
+            "apply_board_ops",
+            async ({ live }) => {
+              const added: El[] = [];
+              const changed: El[] = [];
+              const createdSummary: Record<string, unknown>[] = [];
+              let working = [...live];
+
+              if (a.delete_ids?.length) {
+                const gone = new Set(a.delete_ids);
+                for (const e of working)
+                  if (e.containerId && gone.has(e.containerId as string)) gone.add(e.id);
+                const dels = working
+                  .filter((e) => gone.has(e.id))
+                  .map((e) => bump(e, { isDeleted: true }));
+                changed.push(...dels);
+                working = working.filter((e) => !gone.has(e.id));
+              }
+              if (a.shapes?.length) {
+                const built = buildShapesBatch(working, a.shapes, {
+                  fitText: a.fit_text,
+                  snapGrid: a.snap_grid,
+                  defaultLayer: a.layer,
+                });
+                added.push(...built.added);
+                changed.push(...built.changed);
+                working.push(...built.added);
+                createdSummary.push(...built.created);
+              }
+              if (a.markdown_blocks?.length) {
+                for (const m of a.markdown_blocks) {
+                  const w = m.width ?? smartMarkdownWidth(m.markdown, 20, m.look ?? "hand-drawn");
+                  const draft = markdownBlock(m.markdown, 0, 0, {
+                    width: w,
+                    look: m.look,
+                    dir: m.dir,
+                  });
+                  const spot =
+                    m.at || (m.x !== undefined && m.y !== undefined)
+                      ? placeFor(working, draft.width, draft.height, m)
+                      : findSpot(
+                          boxesOf(working as Record<string, unknown>[]),
+                          draft.width,
+                          draft.height,
+                        );
+                  const block = withMeta({ ...draft, x: spot.x, y: spot.y } as unknown as El, {
+                    layer: m.layer ?? a.layer,
+                    owner: "ai",
+                  });
+                  added.push(block);
+                  working.push(block);
+                  createdSummary.push({
+                    id: block.id,
+                    type: "markdown",
+                    ...rounded({ x: spot.x, y: spot.y, width: draft.width, height: draft.height }),
+                  });
+                }
+              }
+              const auditReport = a.dry_run ? inspectLayout(working) : undefined;
+              return {
+                added,
+                changed,
+                checkpointLabel: a.checkpoint_label,
+                result: {
+                  dry_run: Boolean(a.dry_run),
+                  created: createdSummary,
+                  deleted_count: a.delete_ids?.length ?? 0,
+                  ...(auditReport ? { layout_preview: auditReport } : {}),
+                },
+              };
+            },
+            { dryRun: a.dry_run },
+          ),
+        ),
+      ),
   );
 
   /** a Markdown block at x/y or beside something; answers with its (estimated) box */
@@ -541,40 +907,66 @@ export function buildMcpServer(actor: Actor) {
       at?: At;
       look?: "hand-drawn" | "clean";
       dir?: "auto" | "ltr" | "rtl";
+      smart_width?: boolean;
+      layer?: string;
+      dry_run?: boolean;
     },
     width: number | undefined,
-  ) => {
-    const { scene } = await openBoard(db, actor, boardId, "edit");
-    const draft = markdownBlock(md, 0, 0, { width, look: o.look, dir: o.dir });
-    const spot = placeFor(liveElements(scene), draft.width, draft.height, o);
-    const [block] = await addElements(db, actor, boardId, [
-      { ...draft, x: spot.x, y: spot.y } as unknown as El,
-    ]);
-    return {
-      id: block?.id,
-      ...rounded({ x: spot.x, y: spot.y, width: draft.width, height: draft.height }),
-      note: "the height is an estimate until the board is open in a browser; get_board then shows the real size",
-    };
-  };
+  ) =>
+    mutateBoard(
+      db,
+      actor,
+      boardId,
+      "add_markdown",
+      async ({ live }) => {
+        const chosenWidth =
+          width ??
+          (o.smart_width !== false ? smartMarkdownWidth(md, 20, o.look ?? "hand-drawn") : 560);
+        const draft = markdownBlock(md, 0, 0, { width: chosenWidth, look: o.look, dir: o.dir });
+        const spot = placeFor(live, draft.width, draft.height, o);
+        const block = withMeta({ ...draft, x: spot.x, y: spot.y } as unknown as El, {
+          layer: o.layer,
+          owner: "ai",
+        });
+        return {
+          added: [block],
+          result: {
+            dry_run: Boolean(o.dry_run),
+            id: block.id,
+            ...rounded({ x: spot.x, y: spot.y, width: draft.width, height: draft.height }),
+            note: "height is calculated with Arabic/table/code-aware metrics; the browser replaces it with exact SVG height on open",
+          },
+        };
+      },
+      { dryRun: o.dry_run },
+    );
 
   const markdownInput = {
     board_id: z.string(),
     x: z.number().optional().describe("left edge; or use at"),
     y: z.number().optional().describe("top edge; or use at"),
     at: atInput.optional(),
-    width: z.number().min(240).max(1600).optional().describe("layout width in px (default 560)"),
+    width: z
+      .number()
+      .min(240)
+      .max(1600)
+      .optional()
+      .describe("layout width in px (auto smart_width when omitted)"),
+    smart_width: z.boolean().optional().describe("default true when width is omitted"),
     look: z.enum(["hand-drawn", "clean"]).optional(),
     dir: z
       .enum(["auto", "ltr", "rtl"])
       .optional()
       .describe("text direction; code stays left-to-right"),
+    layer: z.string().max(60).optional(),
+    dry_run: z.boolean().optional(),
   };
 
   server.registerTool(
     "add_markdown",
     {
       description:
-        "Add a Markdown block: GitHub Markdown with tables, task lists, alerts (> [!NOTE]), math ($x^2$), code, and diagrams in ```mermaid or ```plantuml fences. Links: [Board](/s/<id>), [object](/s/<id>?el=<element>).",
+        "Add a Markdown block: GitHub Markdown with tables, task lists, alerts (> [!NOTE]), math ($x^2$), code, and diagrams in ```mermaid, ```plantuml, ```d2, ```dot, ```c4plantuml, or ```erd fences.",
       inputSchema: { ...markdownInput, markdown: z.string().min(1).max(100_000) },
     },
     async (a) => run(async () => json(await addBlock(a.board_id, a.markdown, a, a.width))),
@@ -583,10 +975,10 @@ export function buildMcpServer(actor: Actor) {
   server.registerTool(
     "add_diagram",
     {
-      description: "Add a Mermaid or PlantUML diagram (a Markdown block holding just that fence).",
+      description: "Add a Mermaid, PlantUML, D2, Graphviz DOT, C4 PlantUML, or ERD diagram block.",
       inputSchema: {
         ...markdownInput,
-        kind: z.enum(["mermaid", "plantuml"]),
+        kind: z.enum(["mermaid", "plantuml", "d2", "dot", "graphviz", "c4plantuml", "erd"]),
         source: z.string().min(1).max(100_000),
       },
     },
@@ -601,58 +993,84 @@ export function buildMcpServer(actor: Actor) {
     "upload_image",
     {
       description:
-        "Upload a picture to the board (PNG, JPEG, GIF, WebP, AVIF or SVG; 10 MB at most), sent as base64. It is placed on the canvas at x,y, unless place is false. Either way the result has `markdown` (![](path)) to show it inside a Markdown block or note; only images uploaded this way show in Markdown.",
+        "Upload a picture or SVG (PNG, JPEG, GIF, WebP, AVIF, SVG; 10 MB max) as base64. `mime_type` is auto-detected from bytes if omitted. For raw SVG XML without base64, prefer `add_svg`.",
       inputSchema: {
         board_id: z.string(),
         data_base64: z
           .string()
           .min(8)
           .describe("the file's bytes in base64 (a data: URL works too)"),
-        mime_type: z.enum([
-          "image/png",
-          "image/jpeg",
-          "image/gif",
-          "image/webp",
-          "image/avif",
-          "image/svg+xml",
-        ]),
+        mime_type: z
+          .enum([
+            "image/png",
+            "image/jpeg",
+            "image/gif",
+            "image/webp",
+            "image/avif",
+            "image/svg+xml",
+          ])
+          .optional(),
         x: z.number().optional().describe("left edge when placed; or use at"),
         y: z.number().optional().describe("top edge when placed; or use at"),
         at: atInput.optional(),
-        width: z
-          .number()
-          .positive()
-          .max(4000)
-          .optional()
-          .describe("default: its own size, at most 800px"),
+        width: z.number().positive().max(4000).optional(),
+        height: z.number().positive().max(4000).optional(),
         place: z
           .boolean()
           .optional()
           .describe("default true; false only uploads it, for use in Markdown"),
         name: z.string().max(100).optional().describe("alt text for the Markdown"),
+        link: z.string().max(2000).optional(),
+        layer: z.string().max(60).optional(),
       },
     },
     async (a) =>
       run(async () => {
         const raw = a.data_base64.replace(/^data:[^,]*,/, "");
         const bytes = new Uint8Array(Buffer.from(raw, "base64"));
-        const { fileId, size } = await storeImage(db, actor, a.board_id, bytes, a.mime_type);
-        const path = `/api/scenes/${a.board_id}/files/${fileId}`;
+        const stored = await storeImage(db, actor, a.board_id, bytes, a.mime_type);
+        const path = `/api/scenes/${a.board_id}/files/${stored.fileId}`;
         const markdown = imageMarkdown(a.name ?? "image", path);
-        if (a.place === false) return json({ path, markdown });
+        if (a.place === false) {
+          return json({
+            file_id: stored.fileId,
+            mime_type: stored.mimeType,
+            path,
+            markdown,
+            deduplicated: stored.deduplicated,
+            ...(stored.warnings.length ? { warnings: stored.warnings } : {}),
+          });
+        }
         if (!a.at && (a.x === undefined || a.y === undefined))
           throw new HttpError(
             400,
             "x and y (or at) are needed to place the image, or pass place: false",
           );
-        const w = a.width ?? size.width;
-        const h = Math.round((w * size.height) / size.width);
-        const { scene } = await openBoard(db, actor, a.board_id, "edit");
-        const spot = placeFor(liveElements(scene), w, h, a);
-        const [img] = await addElements(db, actor, a.board_id, [
-          image(fileId, spot.x, spot.y, w, h) as unknown as El,
-        ]);
-        return json({ id: img?.id, ...rounded({ ...spot, width: w, height: h }), path, markdown });
+        const ratio = stored.rawSize.width / Math.max(1, stored.rawSize.height);
+        const w = a.width ?? (a.height ? Math.round(a.height * ratio) : stored.size.width);
+        const h = a.height ?? Math.round(w / ratio);
+        return json(
+          await mutateBoard(db, actor, a.board_id, "upload_image", async ({ live }) => {
+            const spot = placeFor(live, w, h, a);
+            const img = withMeta(image(stored.fileId, spot.x, spot.y, w, h) as unknown as El, {
+              layer: a.layer,
+              owner: "ai",
+            });
+            if (a.link) img.link = a.link;
+            return {
+              added: [img],
+              result: {
+                id: img.id,
+                file_id: stored.fileId,
+                ...rounded({ ...spot, width: w, height: h }),
+                path,
+                markdown,
+                deduplicated: stored.deduplicated,
+                ...(stored.warnings.length ? { warnings: stored.warnings } : {}),
+              },
+            };
+          }),
+        );
       }),
   );
 
@@ -660,7 +1078,7 @@ export function buildMcpServer(actor: Actor) {
     "add_explanation",
     {
       description:
-        "Explain an element on the board: a Markdown block in the nearest free spot beside it, with a dashed arrow from the explanation to the element. Use it to annotate a step of a diagram, a box of an architecture, a line of a table. Answers with the block's box.",
+        "Explain an element on the board: a Markdown block in the nearest free spot beside it, with a dashed arrow from the explanation to the element (one atomic write).",
       inputSchema: {
         board_id: z.string(),
         element_id: z.string().describe("what is being explained"),
@@ -671,72 +1089,83 @@ export function buildMcpServer(actor: Actor) {
         dir: z.enum(["auto", "ltr", "rtl"]).optional(),
         arrow: z.boolean().optional().describe("default true"),
         color: color.optional().describe("arrow color, default gray"),
+        layer: z.string().max(60).optional(),
       },
     },
     async (a) =>
-      run(async () => {
-        const { scene } = await openBoard(db, actor, a.board_id, "edit");
-        const live = liveElements(scene);
-        const targetBox = boxById(live, a.element_id);
-        const target = live.find((e) => e.id === a.element_id) as El;
-        const owner = (
-          target.type === "text" && target.containerId
-            ? live.find((e) => e.id === target.containerId)
-            : target
-        ) as El;
-        const draft = markdownBlock(a.markdown, 0, 0, {
-          width: a.width ?? 380,
-          look: a.look,
-          dir: a.dir,
-        });
-        const spot = findSpot(
-          boxesOf(live as Record<string, unknown>[]),
-          draft.width,
-          draft.height,
-          {
-            near: targetBox,
-            side: a.side,
-            gap: 72,
-          },
-        );
-        const block = { ...draft, x: spot.x, y: spot.y } as unknown as El;
-        const added: El[] = [block];
-        if (a.arrow !== false) {
-          const arrow = linear("arrow", {
-            from: block as unknown as Box & { id: string },
-            to: { id: owner.id, ...targetBox },
-            style: { strokeStyle: "dashed", strokeColor: a.color ?? "#868e96", roughness: 0 },
-          }) as unknown as El;
-          block.boundElements = [{ id: arrow.id, type: "arrow" }];
-          added.push(arrow);
-          const bound = bump(owner, {
-            boundElements: [
-              ...((owner.boundElements as unknown[]) ?? []),
-              { id: arrow.id, type: "arrow" },
-            ],
-          });
-          const placed = await addElements(db, actor, a.board_id, added);
-          await writeElements(db, actor, a.board_id, [bound]);
-          return json({
-            id: placed[0]?.id,
-            arrow_id: placed[1]?.id,
-            ...rounded({ ...spot, width: draft.width, height: draft.height }),
-            note: "the height is an estimate until the board is open in a browser",
-          });
-        }
-        const [placed] = await addElements(db, actor, a.board_id, added);
-        return json({
-          id: placed?.id,
-          ...rounded({ ...spot, width: draft.width, height: draft.height }),
-        });
-      }),
+      run(async () =>
+        json(
+          await mutateBoard(db, actor, a.board_id, "add_explanation", async ({ live }) => {
+            const targetBox = boxById(live, a.element_id);
+            const target = live.find((e) => e.id === a.element_id) as El;
+            const owner = (
+              target.type === "text" && target.containerId
+                ? live.find((e) => e.id === target.containerId)
+                : target
+            ) as El;
+            const draft = markdownBlock(a.markdown, 0, 0, {
+              width: a.width ?? 380,
+              look: a.look,
+              dir: a.dir,
+            });
+            const spot = findSpot(
+              boxesOf(live as Record<string, unknown>[]),
+              draft.width,
+              draft.height,
+              {
+                near: targetBox,
+                side: a.side,
+                gap: 72,
+              },
+            );
+            const block = withMeta({ ...draft, x: spot.x, y: spot.y } as unknown as El, {
+              layer: a.layer ?? "annotations",
+              owner: "ai",
+            });
+            const added: El[] = [block];
+            const changed: El[] = [];
+            let arrowId: string | undefined;
+            if (a.arrow !== false) {
+              const arrow = withMeta(
+                linear("arrow", {
+                  from: block as unknown as Box & { id: string },
+                  to: { id: owner.id, ...targetBox },
+                  style: { strokeStyle: "dashed", strokeColor: a.color ?? "#868e96", roughness: 0 },
+                }) as unknown as El,
+                { layer: a.layer ?? "annotations", owner: "ai" },
+              );
+              block.boundElements = [{ id: arrow.id, type: "arrow" }];
+              added.push(arrow);
+              arrowId = arrow.id;
+              changed.push(
+                bump(owner, {
+                  boundElements: [
+                    ...((owner.boundElements as unknown[]) ?? []),
+                    { id: arrow.id, type: "arrow" },
+                  ],
+                }),
+              );
+            }
+            return {
+              added,
+              changed,
+              result: {
+                id: block.id,
+                ...(arrowId ? { arrow_id: arrowId } : {}),
+                ...rounded({ ...spot, width: draft.width, height: draft.height }),
+                note: "height is estimated until opened in a browser",
+              },
+            };
+          }),
+        ),
+      ),
   );
 
   server.registerTool(
     "add_note",
     {
       description:
-        "Add a note beside the board (Markdown), optionally linked to elements. The color is its level (the board may rename them): red Critical, orange High, yellow Warning, violet Important, blue Info, teal Tip, green Done, gray Low.",
+        "Add a note beside the board (Markdown), optionally linked to elements. Colors: red Critical, orange High, yellow Warning, violet Important, blue Info, teal Tip, green Done, gray Low.",
       inputSchema: {
         board_id: z.string(),
         markdown: z.string().min(1).max(20_000),
@@ -798,7 +1227,7 @@ export function buildMcpServer(actor: Actor) {
               text: JSON.stringify({
                 shows: "the whole board scaled to fit the picture, as last saved from a browser",
                 board_bounds_now: space.bounds,
-                tip: "map a spot in the picture to the board with these bounds; get_board has exact boxes",
+                tip: "map a spot in the picture to the board with these bounds; get_board(detail='cad') and inspect_layout give exact boxes",
               }),
             },
           ],
@@ -806,9 +1235,12 @@ export function buildMcpServer(actor: Actor) {
       }),
   );
 
-  // Prompts: ready workflows ("skills") a client can offer, e.g. /mcp__sabbora__explain_with_drawings
-  const prompt = (text: string) => ({
-    messages: [{ role: "user" as const, content: { type: "text" as const, text } }],
+  // Register workspace, CAD, SVG/image asset, layer, template, checkpoint & Markdown I/O tools
+  registerExtraMcpTools(server, db, actor, appUrl);
+
+  // Prompts: ready workflows ("skills") a client can offer
+  const prompt = (txt: string) => ({
+    messages: [{ role: "user" as const, content: { type: "text" as const, text: txt } }],
   });
 
   server.registerPrompt(
@@ -824,15 +1256,11 @@ export function buildMcpServer(actor: Actor) {
     ({ topic, board_id }) =>
       prompt(`Explain "${topic}" on a Sabbora board, with a drawing beside every point.
 
-1. ${board_id ? `Read board ${board_id} with get_board: note space.bounds and space.free.` : "create_board with a short title, then get_board (it is empty: start at 0,0)."}
-2. Plan 3-6 points, each one idea. Lay them out as rows top to bottom (or columns left to right), about 900px wide per row.
-3. For each point, in order:
-   a. Draw it: add_shapes (boxes and arrows people can edit) or add_diagram (mermaid/plantuml) for flows and sequences. Put the first row at space.free.below (or 0,0), later rows below the previous row using the boxes the tools return.
-   b. Explain it: add_explanation on the main element of that drawing (side "right"), 2-5 short lines of Markdown, bold the key term.
-   c. Read the returned boxes; the next row starts below the lowest of them plus ~100px.
-4. Put a title (text, font_size 36) above everything, and a short summary block at the end (add_markdown with at: beside the last row, side "below").
-5. Finish with get_board to check nothing overlaps, and give the link (get_link).
-Keep text short: the drawing carries the meaning, the block says why.`),
+1. ${board_id ? `Read board ${board_id} with get_board(detail='standard'): note location.folder_rules, space.bounds, and space.free.` : "Check get_workspace_tree first, pick or create_folder, then create_board."}
+2. Plan 3-6 points, each one idea. Lay them out as rows top to bottom.
+3. Prefer measure_markdown before placing wide tables/code, and fit_text: true on shapes.
+4. Use add_explanation beside the main element of each drawing.
+5. Finish with inspect_layout to verify zero overlaps or cramped Arabic/English text, then get_link.`),
   );
 
   server.registerPrompt(
@@ -848,20 +1276,18 @@ Keep text short: the drawing carries the meaning, the block says why.`),
     ({ system, board_id }) =>
       prompt(`Draw the architecture of: ${system}
 
-1. ${board_id ? `get_board ${board_id}; start at space.free.right (or below).` : "create_board, then start at 0,0."}
-2. Group the parts in layers, left to right: clients | edge (gateway, proxy) | services | data stores | external systems. One column per layer, 280px apart; boxes 200x90, 140px apart vertically. Data stores as ellipses; external systems dashed.
-3. One add_shapes call with refs for all boxes and arrows (from_ref/to_ref), so arrows stay attached. Label each box "Name\nrole". Colors: clients #e7f5ff, edge #fff4e6, services #ebfbee, data #f3f0ff, identity #ffe3e3.
-4. Label important arrows with a small text (font_size 16) near the middle of the arrow: protocol or what flows.
-5. Add one add_explanation per non-obvious part (why it is there, what it guarantees), on the side with free room.
-6. If there is a key flow (login, checkout), add_diagram a mermaid sequenceDiagram at: { beside: <a box id>, side: "below" }.
-7. get_board to check, then get_link.`),
+1. ${board_id ? `get_board ${board_id}; check folder_rules and start at space.free.right.` : "Check get_workspace_tree, place inside an Architecture folder (create_folder if needed), then create_board."}
+2. Group parts in layers left to right: clients | edge | services | data stores | external systems.
+3. Use one apply_board_ops / add_shapes call with fit_text: true, snap_grid: 20, routing: "orthogonal", and refs (from_ref/to_ref).
+4. Add add_explanation per non-obvious part and a Mermaid/PlantUML/D2 diagram for the key flow.
+5. Run inspect_layout to ensure no overlaps or crossing arrows, then get_link.`),
   );
 
   server.registerPrompt(
     "review_board",
     {
       title: "Review a board and leave notes",
-      description: "Read a board, then add notes linked to what needs attention.",
+      description: "Read a board, run layout audit, then add notes linked to what needs attention.",
       argsSchema: {
         board_id: z.string(),
         focus: z.string().optional().describe("what to look for"),
@@ -870,9 +1296,9 @@ Keep text short: the drawing carries the meaning, the block says why.`),
     ({ board_id, focus }) =>
       prompt(`Review board ${board_id}${focus ? ` with a focus on: ${focus}` : ""}.
 
-1. get_board (and get_board_image if a picture helps). Understand what each element is and how they connect.
-2. For each finding, add_note linked to the elements it is about (element_ids), with a color for its level: red Critical, orange High, yellow Warning, blue Info, teal Tip. One finding per note, Markdown, short.
-3. Don't move or change the drawing unless asked. Finish with a one-paragraph summary in your answer.`),
+1. get_board(detail='cad'), inspect_layout, and get_board_image if helpful.
+2. For each finding, add_note linked to the elements it is about (element_ids), with color levels: red Critical, orange High, yellow Warning, blue Info, teal Tip.
+3. Don't move or change the drawing unless asked. Finish with a concise summary.`),
   );
 
   return server;

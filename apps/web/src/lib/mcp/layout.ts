@@ -105,47 +105,17 @@ export function spaceOf(boxes: Box[], gap = 80) {
 /** Elements whose box touches `area` (for big boards: look at one region). */
 export const inArea = (box: Box, area: Box) => hits(box, area, 0);
 
+import { analyzeMarkdownLayout } from "./text-metrics.ts";
+
 /**
- * How tall a Markdown block will be once drawn, from its source: wrapped paragraphs, headings,
- * code, tables, and room for diagrams and images. An estimate: the real size replaces it when a
- * browser renders the block.
+ * How tall a Markdown block will be once drawn, from its source: wrapped paragraphs, Arabic/RTL,
+ * headings, code, tables with per-column wrapping, alerts, diagrams, and images.
  */
-export function estimateMarkdownHeight(source: string, width: number, fontSize = 20): number {
-  const line = fontSize * 1.5;
-  const charsPerLine = Math.max(10, Math.floor(width / (fontSize * 0.55)));
-  let h = 0;
-  let fence: string | null = null;
-  let fenceLines = 0;
-  for (const raw of source.split("\n")) {
-    const l = raw.trimEnd();
-    const f = l.match(/^\s*(`{3,}|~{3,})\s*([\w-]*)/);
-    if (f) {
-      if (fence === null) {
-        fence = f[2] ?? "";
-        fenceLines = 0;
-      } else {
-        // a diagram is a picture; code is one line per line
-        h +=
-          fence === "mermaid" || fence === "plantuml"
-            ? Math.min(900, Math.max(280, fenceLines * 45))
-            : fence === "math"
-              ? fontSize * 3
-              : fenceLines * fontSize * 1.3 + fontSize;
-        fence = null;
-      }
-      continue;
-    }
-    if (fence !== null) {
-      fenceLines++;
-      continue;
-    }
-    if (!l.trim()) h += fontSize * 0.6;
-    else if (/^#{1,2}\s/.test(l)) h += fontSize * 2.2;
-    else if (/^#{3,6}\s/.test(l)) h += fontSize * 1.8;
-    else if (/^\s*\|/.test(l)) h += /^\s*\|?\s*:?-{3,}/.test(l) ? 0 : fontSize * 1.9;
-    else if (/!\[[^\]]*\]\([^)]+\)/.test(l)) h += Math.min(400, width * 0.6);
-    else h += Math.ceil(l.length / charsPerLine) * line;
-  }
-  if (fence !== null) h += fenceLines * fontSize * 1.3; // unclosed fence
-  return Math.round(Math.max(80, Math.min(4000, h + fontSize)));
+export function estimateMarkdownHeight(
+  source: string,
+  width: number,
+  fontSize = 20,
+  look: "hand-drawn" | "clean" = "hand-drawn",
+): number {
+  return analyzeMarkdownLayout(source, width, fontSize, look).height;
 }

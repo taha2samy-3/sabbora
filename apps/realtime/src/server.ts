@@ -34,7 +34,12 @@ const REDIS_URL = process.env.REDIS_URL ?? "";
 const PERMISSIONS_CHANNEL = "sab:permissions";
 const SCENE_ELEMENTS_CHANNEL = "sab:scene-elements";
 const SESSION_REVOKED_CHANNEL = "session:revoked";
+const AI_STATUS_CHANNEL = "sab:ai-status";
 const RECHECK_EVERY_MS = 60_000;
+const RENDER_CLAIM_TTL_MS = 30_000;
+
+/** Tracks which socket is currently rendering a pending rich block so tabs don't duplicate work. */
+const renderClaims = new Map<string, { sid: string; expiresAt: number }>();
 
 const { db } = createDb(env("DATABASE_URL"), { max: 5 });
 
@@ -133,6 +138,14 @@ if (REDIS_URL) {
         s.emit("signed-out");
         s.disconnect(true);
       }
+  });
+  await events.subscribe(AI_STATUS_CHANNEL, (message) => {
+    let body: { sceneId?: unknown } = {};
+    try {
+      body = JSON.parse(message) as typeof body;
+    } catch {}
+    if (typeof body.sceneId !== "string") return;
+    io.local.to(room(body.sceneId)).emit("ai-status", body);
   });
 }
 
@@ -240,7 +253,35 @@ io.on("connection", (raw) => {
     s.to(r).emit("lock", { sid: s.id, elementId, name: s.data.name });
   });
 
+  // lightweight claim so two open browser tabs don't both render the same pending AI block
+  s.on("render-claim", (payload: unknown, ack?: unknown) => {
+    const elementId = (payload as { elementId?: unknown } | null)?.elementId;
+    if (typeof elementId !== "string" || !editor()) {
+      if (typeof ack === "function") ack({ ok: false });
+      return;
+    }
+    const key = `${s.data.sceneId}:${elementId}`;
+    const now = Date.now();
+    const cur = renderClaims.get(key);
+    if (cur && cur.sid !== s.id && cur.expiresAt > now) {
+      if (typeof ack === "function") ack({ ok: false });
+      return;
+    }
+    renderClaims.set(key, { sid: s.id, expiresAt: now + RENDER_CLAIM_TTL_MS });
+    if (typeof ack === "function") ack({ ok: true });
+  });
+
+  s.on("render-release", (payload: unknown) => {
+    const elementId = (payload as { elementId?: unknown } | null)?.elementId;
+    if (typeof elementId !== "string") return;
+    const key = `${s.data.sceneId}:${elementId}`;
+    if (renderClaims.get(key)?.sid === s.id) renderClaims.delete(key);
+  });
+
   s.on("disconnect", () => {
+    for (const [k, v] of renderClaims) {
+      if (v.sid === s.id) renderClaims.delete(k);
+    }
     io.to(r).emit("peer-left", { sid: s.id });
   });
 });

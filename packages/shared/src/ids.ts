@@ -15,6 +15,9 @@ export const ID_PREFIXES = {
   audit: "aud",
   group: "grp",
   link: "lnk",
+  version: "ver",
+  template: "tpl",
+  sceneLink: "slk",
 } as const;
 
 export type IdKind = keyof typeof ID_PREFIXES;
