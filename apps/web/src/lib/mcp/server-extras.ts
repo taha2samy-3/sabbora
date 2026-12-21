@@ -386,52 +386,54 @@ export function registerExtraMcpTools(server: McpServer, db: DbLike, actor: Acto
     },
     async ({ board_id, ids, mode, gap, columns, dry_run }) =>
       run(async () =>
-        mutateBoard(
-          db,
-          actor,
-          board_id,
-          "align_and_distribute",
-          async ({ live }) => {
-            const byId = new Map(live.map((e) => [e.id, e]));
-            const items = ids
-              .map((id) => byId.get(id))
-              .filter((e): e is El => Boolean(e))
-              .map((e) => ({ id: e.id, box: boxOf(e as Record<string, unknown>) }));
-            const patches = computeAlignment(items, mode, { gap, columns });
-            const out: El[] = [];
-            const movedIds = new Set<string>();
-            const nextLive = new Map(byId);
-            for (const [id, pos] of patches) {
-              const e = byId.get(id) as El;
-              const dx = pos.x - (e.x as number);
-              const dy = pos.y - (e.y as number);
-              if (!dx && !dy) continue;
-              const updated = bump(e, { x: pos.x, y: pos.y });
-              out.push(updated);
-              nextLive.set(id, updated);
-              movedIds.add(id);
-              const lbl = live.find((t) => t.type === "text" && t.containerId === id);
-              if (lbl) {
-                const lUp = bump(lbl, { x: (lbl.x as number) + dx, y: (lbl.y as number) + dy });
-                out.push(lUp);
-                nextLive.set(lbl.id, lUp);
+        json(
+          await mutateBoard(
+            db,
+            actor,
+            board_id,
+            "align_and_distribute",
+            async ({ live }) => {
+              const byId = new Map(live.map((e) => [e.id, e]));
+              const items = ids
+                .map((id) => byId.get(id))
+                .filter((e): e is El => Boolean(e))
+                .map((e) => ({ id: e.id, box: boxOf(e as Record<string, unknown>) }));
+              const patches = computeAlignment(items, mode, { gap, columns });
+              const out: El[] = [];
+              const movedIds = new Set<string>();
+              const nextLive = new Map(byId);
+              for (const [id, pos] of patches) {
+                const e = byId.get(id) as El;
+                const dx = pos.x - (e.x as number);
+                const dy = pos.y - (e.y as number);
+                if (!dx && !dy) continue;
+                const updated = bump(e, { x: pos.x, y: pos.y });
+                out.push(updated);
+                nextLive.set(id, updated);
+                movedIds.add(id);
+                const lbl = live.find((t) => t.type === "text" && t.containerId === id);
+                if (lbl) {
+                  const lUp = bump(lbl, { x: (lbl.x as number) + dx, y: (lbl.y as number) + dy });
+                  out.push(lUp);
+                  nextLive.set(lbl.id, lUp);
+                }
               }
-            }
-            const arrows = rerouteBoundArrows([...nextLive.values()], movedIds).map((a) =>
-              bump(a, {}),
-            );
-            out.push(...arrows);
-            return {
-              changed: out,
-              result: {
-                dry_run: Boolean(dry_run),
-                moved: [...movedIds],
-                rerouted_arrows: arrows.map((a) => a.id),
-                positions: Object.fromEntries(patches),
-              },
-            };
-          },
-          { dryRun: dry_run },
+              const arrows = rerouteBoundArrows([...nextLive.values()], movedIds).map((a) =>
+                bump(a, {}),
+              );
+              out.push(...arrows);
+              return {
+                changed: out,
+                result: {
+                  dry_run: Boolean(dry_run),
+                  moved: [...movedIds],
+                  rerouted_arrows: arrows.map((a) => a.id),
+                  positions: Object.fromEntries(patches),
+                },
+              };
+            },
+            { dryRun: dry_run },
+          ),
         ),
       ),
   );
@@ -455,64 +457,66 @@ export function registerExtraMcpTools(server: McpServer, db: DbLike, actor: Acto
     },
     async ({ board_id, ids, gap, only_ai_layer, dry_run }) =>
       run(async () =>
-        mutateBoard(
-          db,
-          actor,
-          board_id,
-          "resolve_overlaps",
-          async ({ live }) => {
-            const set = ids?.length ? new Set(ids) : null;
-            const shapes = live.filter(
-              (e) =>
-                !(e.type === "text" && e.containerId) &&
-                e.type !== "arrow" &&
-                e.type !== "line" &&
-                e.type !== "frame",
-            );
-            const patches = resolveBoxOverlaps(
-              shapes.map((e) => ({
-                id: e.id,
-                box: boxOf(e as Record<string, unknown>),
-                fixed:
-                  Boolean(e.locked) ||
-                  (set !== null && !set.has(e.id)) ||
-                  (Boolean(only_ai_layer) && metaOf(e).owner !== "ai"),
-              })),
-              gap ?? 32,
-            );
-            const byId = new Map(live.map((e) => [e.id, e]));
-            const nextLive = new Map(byId);
-            const out: El[] = [];
-            const movedIds = new Set<string>();
-            for (const [id, pos] of patches) {
-              const e = byId.get(id) as El;
-              const dx = pos.x - (e.x as number);
-              const dy = pos.y - (e.y as number);
-              const updated = bump(e, { x: pos.x, y: pos.y });
-              out.push(updated);
-              nextLive.set(id, updated);
-              movedIds.add(id);
-              const lbl = live.find((t) => t.type === "text" && t.containerId === id);
-              if (lbl) {
-                const lUp = bump(lbl, { x: (lbl.x as number) + dx, y: (lbl.y as number) + dy });
-                out.push(lUp);
-                nextLive.set(lbl.id, lUp);
+        json(
+          await mutateBoard(
+            db,
+            actor,
+            board_id,
+            "resolve_overlaps",
+            async ({ live }) => {
+              const set = ids?.length ? new Set(ids) : null;
+              const shapes = live.filter(
+                (e) =>
+                  !(e.type === "text" && e.containerId) &&
+                  e.type !== "arrow" &&
+                  e.type !== "line" &&
+                  e.type !== "frame",
+              );
+              const patches = resolveBoxOverlaps(
+                shapes.map((e) => ({
+                  id: e.id,
+                  box: boxOf(e as Record<string, unknown>),
+                  fixed:
+                    Boolean(e.locked) ||
+                    (set !== null && !set.has(e.id)) ||
+                    (Boolean(only_ai_layer) && metaOf(e).owner !== "ai"),
+                })),
+                gap ?? 32,
+              );
+              const byId = new Map(live.map((e) => [e.id, e]));
+              const nextLive = new Map(byId);
+              const out: El[] = [];
+              const movedIds = new Set<string>();
+              for (const [id, pos] of patches) {
+                const e = byId.get(id) as El;
+                const dx = pos.x - (e.x as number);
+                const dy = pos.y - (e.y as number);
+                const updated = bump(e, { x: pos.x, y: pos.y });
+                out.push(updated);
+                nextLive.set(id, updated);
+                movedIds.add(id);
+                const lbl = live.find((t) => t.type === "text" && t.containerId === id);
+                if (lbl) {
+                  const lUp = bump(lbl, { x: (lbl.x as number) + dx, y: (lbl.y as number) + dy });
+                  out.push(lUp);
+                  nextLive.set(lbl.id, lUp);
+                }
               }
-            }
-            const arrows = rerouteBoundArrows([...nextLive.values()], movedIds).map((a) =>
-              bump(a, {}),
-            );
-            out.push(...arrows);
-            return {
-              changed: out,
-              result: {
-                dry_run: Boolean(dry_run),
-                moved_count: movedIds.size,
-                positions: Object.fromEntries(patches),
-              },
-            };
-          },
-          { dryRun: dry_run },
+              const arrows = rerouteBoundArrows([...nextLive.values()], movedIds).map((a) =>
+                bump(a, {}),
+              );
+              out.push(...arrows);
+              return {
+                changed: out,
+                result: {
+                  dry_run: Boolean(dry_run),
+                  moved_count: movedIds.size,
+                  positions: Object.fromEntries(patches),
+                },
+              };
+            },
+            { dryRun: dry_run },
+          ),
         ),
       ),
   );
@@ -537,27 +541,29 @@ export function registerExtraMcpTools(server: McpServer, db: DbLike, actor: Acto
     },
     async (a) =>
       run(async () =>
-        mutateBoard(db, actor, a.board_id, "add_dimension_line", async ({ scene }) => {
-          const loc = await getBoardLocation(db, scene);
-          const els = buildDimensionLine({
-            x1: a.x1,
-            y1: a.y1,
-            x2: a.x2,
-            y2: a.y2,
-            label: a.label,
-            pxPerUnit: a.px_per_unit ?? loc.style_defaults?.scale?.pxPerUnit,
-            unit: a.unit ?? loc.style_defaults?.scale?.unit,
-            color: a.color,
-            layer: a.layer,
-          });
-          return {
-            added: els,
-            result: {
-              element_ids: els.map((e) => e.id),
-              length_px: Math.round(Math.hypot(a.x2 - a.x1, a.y2 - a.y1)),
-            },
-          };
-        }),
+        json(
+          await mutateBoard(db, actor, a.board_id, "add_dimension_line", async ({ scene }) => {
+            const loc = await getBoardLocation(db, scene);
+            const els = buildDimensionLine({
+              x1: a.x1,
+              y1: a.y1,
+              x2: a.x2,
+              y2: a.y2,
+              label: a.label,
+              pxPerUnit: a.px_per_unit ?? loc.style_defaults?.scale?.pxPerUnit,
+              unit: a.unit ?? loc.style_defaults?.scale?.unit,
+              color: a.color,
+              layer: a.layer,
+            });
+            return {
+              added: els,
+              result: {
+                element_ids: els.map((e) => e.id),
+                length_px: Math.round(Math.hypot(a.x2 - a.x1, a.y2 - a.y1)),
+              },
+            };
+          }),
+        ),
       ),
   );
 
@@ -578,16 +584,18 @@ export function registerExtraMcpTools(server: McpServer, db: DbLike, actor: Acto
     },
     async (a) =>
       run(async () =>
-        mutateBoard(db, actor, a.board_id, "create_frame", async () => {
-          const f = withMeta(buildFrame(a.name, a.x, a.y, a.width, a.height), {
-            layer: a.layer ?? "frames",
-            owner: "ai",
-          });
-          return {
-            added: [f],
-            result: { id: f.id, name: a.name, ...rounded(boxOf(f as Record<string, unknown>)) },
-          };
-        }),
+        json(
+          await mutateBoard(db, actor, a.board_id, "create_frame", async () => {
+            const f = withMeta(buildFrame(a.name, a.x, a.y, a.width, a.height), {
+              layer: a.layer ?? "frames",
+              owner: "ai",
+            });
+            return {
+              added: [f],
+              result: { id: f.id, name: a.name, ...rounded(boxOf(f as Record<string, unknown>)) },
+            };
+          }),
+        ),
       ),
   );
 
@@ -766,15 +774,17 @@ export function registerExtraMcpTools(server: McpServer, db: DbLike, actor: Acto
     },
     async ({ board_id, layer, action }) =>
       run(async () =>
-        mutateBoard(db, actor, board_id, "manage_layer", async ({ live }) => {
-          const targets = live.filter((e) => (metaOf(e).layer ?? "default") === layer);
-          const changed = targets.map((e) =>
-            action === "delete"
-              ? bump(e, { isDeleted: true })
-              : bump(e, { locked: action === "lock" }),
-          );
-          return { changed, result: { layer, action, affected: changed.length } };
-        }),
+        json(
+          await mutateBoard(db, actor, board_id, "manage_layer", async ({ live }) => {
+            const targets = live.filter((e) => (metaOf(e).layer ?? "default") === layer);
+            const changed = targets.map((e) =>
+              action === "delete"
+                ? bump(e, { isDeleted: true })
+                : bump(e, { locked: action === "lock" }),
+            );
+            return { changed, result: { layer, action, affected: changed.length } };
+          }),
+        ),
       ),
   );
 
@@ -921,29 +931,31 @@ export function registerExtraMcpTools(server: McpServer, db: DbLike, actor: Acto
     },
     async ({ board_id, markdown, width, gap, layer }) =>
       run(async () =>
-        mutateBoard(db, actor, board_id, "import_markdown", async ({ live }) => {
-          const sections = splitMarkdownSections(markdown);
-          const start = findSpot(boxesOf(live as Record<string, unknown>[]), width ?? 640, 300);
-          let y = start.y;
-          const added: El[] = [];
-          const step = gap ?? 48;
-          for (const sec of sections) {
-            const w = width ?? smartMarkdownWidth(sec.body);
-            const block = withMeta(
-              markdownBlock(sec.body, start.x, y, { width: w }) as unknown as El,
-              {
-                layer: layer ?? "docs",
-                owner: "ai",
-              },
-            );
-            added.push(block);
-            y += (block.height as number) + step;
-          }
-          return {
-            added,
-            result: { sections: sections.length, element_ids: added.map((e) => e.id) },
-          };
-        }),
+        json(
+          await mutateBoard(db, actor, board_id, "import_markdown", async ({ live }) => {
+            const sections = splitMarkdownSections(markdown);
+            const start = findSpot(boxesOf(live as Record<string, unknown>[]), width ?? 640, 300);
+            let y = start.y;
+            const added: El[] = [];
+            const step = gap ?? 48;
+            for (const sec of sections) {
+              const w = width ?? smartMarkdownWidth(sec.body);
+              const block = withMeta(
+                markdownBlock(sec.body, start.x, y, { width: w }) as unknown as El,
+                {
+                  layer: layer ?? "docs",
+                  owner: "ai",
+                },
+              );
+              added.push(block);
+              y += (block.height as number) + step;
+            }
+            return {
+              added,
+              result: { sections: sections.length, element_ids: added.map((e) => e.id) },
+            };
+          }),
+        ),
       ),
   );
 }
