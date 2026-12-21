@@ -35,8 +35,29 @@ const SVG_RULES: [RegExp, string][] = [
   ],
 ];
 
-/** Returns why an SVG is unsafe to store, or null if it is inert. We reject instead of sanitizing. */
+/** Returns why an SVG is unsafe to store (with line number and snippet), or null if inert. */
 export function svgProblem(svg: string): string | null {
-  for (const [re, why] of SVG_RULES) if (re.test(svg)) return why;
+  for (const [re, why] of SVG_RULES) {
+    const match = re.exec(svg);
+    if (!match) continue;
+    const before = svg.slice(0, match.index);
+    const line = before.split("\n").length;
+    const snippet = match[0].replace(/\s+/g, " ").trim().slice(0, 60);
+    return `${why} (line ${line}: "${snippet}")`;
+  }
   return null;
+}
+
+/** Non-fatal warnings for AI-generated SVGs (e.g. text fonts that may differ across devices). */
+export function svgWarnings(svg: string): string[] {
+  const warnings: string[] = [];
+  if (/<text[\s>]/i.test(svg) && !/@font-face/i.test(svg)) {
+    warnings.push(
+      "SVG contains <text> without embedded @font-face; appearance may vary slightly across browsers.",
+    );
+  }
+  if (!/\sviewBox\s*=/i.test(svg)) {
+    warnings.push("SVG has no viewBox attribute; scaling may clip or distort.");
+  }
+  return warnings;
 }

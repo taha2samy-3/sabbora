@@ -11,6 +11,7 @@ import {
 } from "../../../../lib/http.ts";
 import { MAX_SCENE_BYTES, saveSceneSchema } from "../../../../lib/scene-data.ts";
 import { mergeIntoScene } from "../../../../lib/scene-save.ts";
+import { reindexScene } from "../../../../lib/search-index.ts";
 
 type Ctx = { params: Promise<{ sceneId: string }> };
 
@@ -40,6 +41,7 @@ export function PUT(req: NextRequest, { params }: Ctx) {
       elements as SceneElement[],
       appState,
     );
+    void reindexScene(db, sceneId).catch(() => undefined);
     return Response.json({ version });
   });
 }

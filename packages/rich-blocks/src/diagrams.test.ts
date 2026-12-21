@@ -14,8 +14,13 @@ describe("server diagrams", () => {
   it("knows only its engines", () => {
     expect(isServerEngine("plantuml")).toBe(true);
     expect(isServerEngine("puml")).toBe(true);
+    expect(isServerEngine("d2")).toBe(true);
+    expect(isServerEngine("dot")).toBe(true);
+    expect(isServerEngine("graphviz")).toBe(true);
+    expect(isServerEngine("c4plantuml")).toBe(true);
+    expect(isServerEngine("erd")).toBe(true);
     expect(isServerEngine("toString")).toBe(false);
-    expect(isServerEngine("graphviz")).toBe(false);
+    expect(isServerEngine("unknown")).toBe(false);
   });
 
   it("hand-drawn look adds PlantUML's handwritten skin after @startuml", () => {

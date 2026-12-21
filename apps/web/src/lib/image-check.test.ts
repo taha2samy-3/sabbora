@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { sniffImageType, svgProblem } from "./image-check.ts";
+import { sniffImageType, svgProblem, svgWarnings } from "./image-check.ts";
 
 const bytes = (...xs: (number | string)[]) =>
   new Uint8Array(
@@ -45,5 +45,10 @@ describe("svgProblem", () => {
     ['<!DOCTYPE svg [<!ENTITY x SYSTEM "file:///etc/passwd">]><svg>&x;</svg>', "entities"],
   ])("rejects %s", (svg, why) => {
     expect(svgProblem(svg)).toContain(why);
+  });
+
+  it("includes line numbers in SVG errors and warns on non-embedded text / missing viewBox", () => {
+    expect(svgProblem('<svg>\n  <g onclick="x()"/>\n</svg>')).toMatch(/line 2/);
+    expect(svgWarnings('<svg width="100" height="50"><text>Hi</text></svg>')).toHaveLength(2);
   });
 });

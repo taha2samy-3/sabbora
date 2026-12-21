@@ -5,6 +5,17 @@ import { valkey } from "./valkey.ts";
 export const PERMISSIONS_CHANNEL = "sab:permissions";
 export const SESSION_REVOKED_CHANNEL = "session:revoked";
 export const SCENE_ELEMENTS_CHANNEL = "sab:scene-elements";
+export const AI_STATUS_CHANNEL = "sab:ai-status";
+export const API_TOKEN_REVOKED_CHANNEL = "sab:api-token-revoked";
+
+export type AiStatusPayload = {
+  sceneId: string;
+  active: boolean;
+  tool?: string;
+  queueDepth?: number;
+  paused?: boolean;
+  actorName?: string;
+};
 
 /** Someone's access may have changed: on one board, or anywhere (groups, folders). */
 export async function permissionsChanged(scope: { sceneId?: string }) {
@@ -24,4 +35,16 @@ export async function sceneElementsChanged(sceneId: string, elements: unknown[])
   await v
     ?.publish(SCENE_ELEMENTS_CHANNEL, JSON.stringify({ sceneId, elements }))
     .catch(() => undefined);
+}
+
+/** Notify open editors that an AI assistant is actively editing / finished / paused. */
+export async function aiStatusChanged(payload: AiStatusPayload) {
+  const v = await valkey();
+  await v?.publish(AI_STATUS_CHANNEL, JSON.stringify(payload)).catch(() => undefined);
+}
+
+/** Invalidate cached personal access tokens across instances when revoked. */
+export async function apiTokenRevoked(tokenId: string) {
+  const v = await valkey();
+  await v?.publish(API_TOKEN_REVOKED_CHANNEL, tokenId).catch(() => undefined);
 }

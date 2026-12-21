@@ -12,11 +12,22 @@ export function imageSize(
       return { width: b.readUInt16LE(6), height: b.readUInt16LE(8) };
     if (mime === "image/jpeg") return jpeg(b);
     if (mime === "image/webp") return webp(b);
-    if (mime === "image/svg+xml") return svg(b.toString("utf8", 0, Math.min(b.length, 4096)));
+    if (mime === "image/avif") return avif(b);
+    if (mime === "image/svg+xml") return svg(b.toString("utf8", 0, Math.min(b.length, 65_536)));
   } catch {
     return null;
   }
   return null;
+}
+
+/** Read AVIF dimensions from the ISO BMFF `ispe` (Image Spatial Extents) box. */
+function avif(b: Buffer) {
+  const sig = Buffer.from("ispe", "ascii");
+  const idx = b.indexOf(sig);
+  if (idx < 0 || idx + 16 > b.length) return null;
+  const width = b.readUInt32BE(idx + 8);
+  const height = b.readUInt32BE(idx + 12);
+  return width > 0 && height > 0 ? { width, height } : null;
 }
 
 function jpeg(b: Buffer) {
@@ -45,16 +56,32 @@ function webp(b: Buffer) {
   return null;
 }
 
+const UNIT_TO_PX: Record<string, number> = {
+  "": 1,
+  px: 1,
+  pt: 96 / 72,
+  pc: 16,
+  in: 96,
+  cm: 96 / 2.54,
+  mm: 96 / 25.4,
+  em: 16,
+};
+
 function svg(head: string) {
   const tag = /<svg\b[^>]*>/i.exec(head)?.[0];
   if (!tag) return null;
   const num = (name: string) => {
-    const v = new RegExp(`\\s${name}\\s*=\\s*["']\\s*([\\d.]+)(px)?\\s*["']`, "i").exec(tag)?.[1];
-    return v ? Number(v) : null;
+    const m = new RegExp(
+      `\\s${name}\\s*=\\s*["']\\s*([\\d.]+)(px|pt|pc|in|cm|mm|em)?\\s*["']`,
+      "i",
+    ).exec(tag);
+    if (!m?.[1]) return null;
+    const scale = UNIT_TO_PX[(m[2] ?? "").toLowerCase()] ?? 1;
+    return Math.round(Number(m[1]) * scale * 100) / 100;
   };
   const w = num("width");
   const h = num("height");
-  if (w && h) return { width: w, height: h };
+  if (w && h && w > 0 && h > 0) return { width: w, height: h };
   const vb = /\sviewBox\s*=\s*["']\s*[-\d.]+[\s,]+[-\d.]+[\s,]+([\d.]+)[\s,]+([\d.]+)/i.exec(tag);
   return vb ? { width: Number(vb[1]), height: Number(vb[2]) } : null;
 }

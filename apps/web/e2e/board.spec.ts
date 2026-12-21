@@ -1088,7 +1088,7 @@ test("plantuml via our own Kroki: block and note draw it, the API checks its inp
       data,
       headers: { origin: new URL(page.url()).origin },
     });
-  expect((await api({ engine: "graphviz", source: "a" })).status()).toBe(400);
+  expect((await api({ engine: "unknown-engine", source: "a" })).status()).toBe(400);
   const ok = await api({ engine: "plantuml", source: "@startuml\nA -> B: hi\n@enduml" });
   expect(ok.status()).toBe(200);
   expect(((await ok.json()) as { svg: string }).svg).toMatch(/^<svg/);

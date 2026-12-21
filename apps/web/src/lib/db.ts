@@ -5,6 +5,6 @@ import { getEnv } from "./env.ts";
 const g = globalThis as unknown as { __sabboraDb?: Db };
 
 export function getDb(): Db {
-  g.__sabboraDb ??= createDb(getEnv().DATABASE_URL).db;
+  g.__sabboraDb ??= createDb(getEnv().DATABASE_URL, { max: getEnv().DATABASE_POOL_MAX }).db;
   return g.__sabboraDb;
 }

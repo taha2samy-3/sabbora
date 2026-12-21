@@ -32,6 +32,8 @@ const schema = z.object({
     "must be 32 random bytes, base64 encoded (openssl rand -base64 32)",
   ),
   DATABASE_URL: z.string().min(1),
+  /** Max Postgres connections per web instance (default 25 to handle concurrent AI + editor saves). */
+  DATABASE_POOL_MAX: z.coerce.number().int().min(2).max(100).default(25),
 
   OIDC_ISSUER: z.url(),
   OIDC_CLIENT_ID: z.string().min(1),

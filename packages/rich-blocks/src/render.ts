@@ -107,46 +107,46 @@ async function ensureFaces(defs: FontDef[]) {
   );
 }
 
-const css = (o: MarkdownOptions, body: string) => `
-.sab-md{position:fixed;left:-100000px;top:0;width:${o.width}px;font-family:${body};font-size:${o.fontSize}px;
+const css = (o: MarkdownOptions, body: string, scope: string) => `
+.${scope}{position:fixed;left:-100000px;top:0;width:${o.width}px;font-family:${body};font-size:${o.fontSize}px;
   line-height:1.4;color:${o.color};overflow-wrap:anywhere;font-kerning:normal;font-variant-ligatures:none}
-.sab-md>:first-child{margin-top:0}.sab-md>:last-child{margin-bottom:0}
-.sab-md p,.sab-md ul,.sab-md ol,.sab-md blockquote,.sab-md pre,.sab-md table{margin:0 0 .55em}
-.sab-md h1,.sab-md h2,.sab-md h3,.sab-md h4,.sab-md h5,.sab-md h6{font-weight:700;line-height:1.25;margin:.5em 0 .35em}
-.sab-md h1{font-size:1.75em;border-bottom:1px solid rgba(0,0,0,.18);padding-bottom:.12em}
-.sab-md h2{font-size:1.4em;border-bottom:1px solid rgba(0,0,0,.14);padding-bottom:.1em}
-.sab-md h3{font-size:1.2em}.sab-md h5{font-size:.9em}.sab-md h6{font-size:.85em;opacity:.8}
-.sab-md ul,.sab-md ol{list-style:none;padding:0}
-.sab-md ul ul,.sab-md ol ol,.sab-md ul ol,.sab-md ol ul{margin:.15em 0 0}
-.sab-md li{position:relative;padding-inline-start:1.25em;margin:.12em 0}
-.sab-md ol>li{padding-inline-start:1.6em}
-.sab-md .md-marker{position:absolute;inset-inline-start:0}
-.sab-md li[data-task]{padding-inline-start:1.45em}
-.sab-md li[data-task]>p{margin:0}
-.sab-md input[type=checkbox]{position:absolute;inset-inline-start:0;top:.3em;width:.95em;height:.95em;margin:0}
-.sab-md blockquote{border-inline-start:.22em solid rgba(0,0,0,.2);padding-inline-start:.75em;opacity:.85}
-.sab-md code{font-family:SabMdMono,SabMdArabic,monospace;font-size:.85em;background:rgba(0,0,0,.065);border-radius:4px;padding:.08em .3em}
-.sab-md pre{background:rgba(0,0,0,.055);border-radius:6px;padding:.55em .75em;white-space:pre-wrap}
-.sab-md pre code{background:none;padding:0;font-size:.85em}
-.sab-md table{border-collapse:collapse}
-.sab-md th,.sab-md td{border:1px solid rgba(0,0,0,.2);padding:.2em .55em}
-.sab-md th{background:rgba(0,0,0,.05)}
-.sab-md hr{border:0;border-top:2px solid rgba(0,0,0,.15);margin:.7em 0}
-.sab-md a{color:#1971c2}
-.sab-md .md-diagram{margin:0 0 .55em}
-.sab-md .md-img{display:inline-block;vertical-align:bottom;margin:0}
-.sab-md .md-img-blocked{font-style:italic}
-.sab-md .md-math{display:inline-block;margin:0}
-.sab-md .md-math-display{margin:0 auto .55em}
-.sab-md .md-diagram-error{color:#c92a2a;font-size:.8em;margin:0 0 .2em}
-.sab-md .md-alert{border-inline-start:.25em solid;border-radius:4px;padding:.35em .75em;margin:0 0 .55em}
-.sab-md .md-alert>p{margin:0 0 .3em}.sab-md .md-alert>:last-child{margin-bottom:0}
-.sab-md .md-alert-title{font-weight:700}
-.sab-md .md-alert-note{border-color:#0969da;background:rgba(9,105,218,.08)}.sab-md .md-alert-note .md-alert-title{color:#0969da}
-.sab-md .md-alert-tip{border-color:#1a7f37;background:rgba(26,127,55,.08)}.sab-md .md-alert-tip .md-alert-title{color:#1a7f37}
-.sab-md .md-alert-important{border-color:#8250df;background:rgba(130,80,223,.08)}.sab-md .md-alert-important .md-alert-title{color:#8250df}
-.sab-md .md-alert-warning{border-color:#9a6700;background:rgba(154,103,0,.09)}.sab-md .md-alert-warning .md-alert-title{color:#9a6700}
-.sab-md .md-alert-caution{border-color:#cf222e;background:rgba(207,34,46,.08)}.sab-md .md-alert-caution .md-alert-title{color:#cf222e}
+.${scope}>:first-child{margin-top:0}.${scope}>:last-child{margin-bottom:0}
+.${scope} p,.${scope} ul,.${scope} ol,.${scope} blockquote,.${scope} pre,.${scope} table{margin:0 0 .55em}
+.${scope} h1,.${scope} h2,.${scope} h3,.${scope} h4,.${scope} h5,.${scope} h6{font-weight:700;line-height:1.25;margin:.5em 0 .35em}
+.${scope} h1{font-size:1.75em;border-bottom:1px solid rgba(0,0,0,.18);padding-bottom:.12em}
+.${scope} h2{font-size:1.4em;border-bottom:1px solid rgba(0,0,0,.14);padding-bottom:.1em}
+.${scope} h3{font-size:1.2em}.${scope} h5{font-size:.9em}.${scope} h6{font-size:.85em;opacity:.8}
+.${scope} ul,.${scope} ol{list-style:none;padding:0}
+.${scope} ul ul,.${scope} ol ol,.${scope} ul ol,.${scope} ol ul{margin:.15em 0 0}
+.${scope} li{position:relative;padding-inline-start:1.25em;margin:.12em 0}
+.${scope} ol>li{padding-inline-start:1.6em}
+.${scope} .md-marker{position:absolute;inset-inline-start:0}
+.${scope} li[data-task]{padding-inline-start:1.45em}
+.${scope} li[data-task]>p{margin:0}
+.${scope} input[type=checkbox]{position:absolute;inset-inline-start:0;top:.3em;width:.95em;height:.95em;margin:0}
+.${scope} blockquote{border-inline-start:.22em solid rgba(0,0,0,.2);padding-inline-start:.75em;opacity:.85}
+.${scope} code{font-family:SabMdMono,SabMdArabic,monospace;font-size:.85em;background:rgba(0,0,0,.065);border-radius:4px;padding:.08em .3em}
+.${scope} pre{background:rgba(0,0,0,.055);border-radius:6px;padding:.55em .75em;white-space:pre-wrap}
+.${scope} pre code{background:none;padding:0;font-size:.85em}
+.${scope} table{border-collapse:collapse}
+.${scope} th,.${scope} td{border:1px solid rgba(0,0,0,.2);padding:.2em .55em}
+.${scope} th{background:rgba(0,0,0,.05)}
+.${scope} hr{border:0;border-top:2px solid rgba(0,0,0,.15);margin:.7em 0}
+.${scope} a{color:#1971c2}
+.${scope} .md-diagram{margin:0 0 .55em}
+.${scope} .md-img{display:inline-block;vertical-align:bottom;margin:0}
+.${scope} .md-img-blocked{font-style:italic}
+.${scope} .md-math{display:inline-block;margin:0}
+.${scope} .md-math-display{margin:0 auto .55em}
+.${scope} .md-diagram-error{color:#c92a2a;font-size:.8em;margin:0 0 .2em}
+.${scope} .md-alert{border-inline-start:.25em solid;border-radius:4px;padding:.35em .75em;margin:0 0 .55em}
+.${scope} .md-alert>p{margin:0 0 .3em}.${scope} .md-alert>:last-child{margin-bottom:0}
+.${scope} .md-alert-title{font-weight:700}
+.${scope} .md-alert-note{border-color:#0969da;background:rgba(9,105,218,.08)}.${scope} .md-alert-note .md-alert-title{color:#0969da}
+.${scope} .md-alert-tip{border-color:#1a7f37;background:rgba(26,127,55,.08)}.${scope} .md-alert-tip .md-alert-title{color:#1a7f37}
+.${scope} .md-alert-important{border-color:#8250df;background:rgba(130,80,223,.08)}.${scope} .md-alert-important .md-alert-title{color:#8250df}
+.${scope} .md-alert-warning{border-color:#9a6700;background:rgba(154,103,0,.09)}.${scope} .md-alert-warning .md-alert-title{color:#9a6700}
+.${scope} .md-alert-caution{border-color:#cf222e;background:rgba(207,34,46,.08)}.${scope} .md-alert-caution .md-alert-title{color:#cf222e}
 `;
 
 const esc = (s: string) =>
@@ -397,7 +397,18 @@ async function drawMath(root: HTMLElement, options: MarkdownOptions, diagrams: s
 }
 
 /** Renders Markdown to a self-contained SVG laid out at `options.width`. */
+const renderCache = new Map<string, Rendered>();
+const MAX_RENDER_CACHE = 40;
+let renderSeq = 0;
+
 export async function renderMarkdown(source: string, options: MarkdownOptions): Promise<Rendered> {
+  const cacheKey = `${options.width}|${options.height ?? ""}|${options.fontSize}|${options.color}|${options.look}|${options.dir}|${source}`;
+  const cached = renderCache.get(cacheKey);
+  if (cached) {
+    renderCache.delete(cacheKey);
+    renderCache.set(cacheKey, cached);
+    return cached;
+  }
   const html = markdownToHtml(source, options.dir);
   const arabic = ARABIC_CHARS.test(source);
   const hasCode = /<code/.test(html);
@@ -415,10 +426,12 @@ export async function renderMarkdown(source: string, options: MarkdownOptions): 
       : "SabMdHand,SabMdArabicHand,SabMdArabic,sans-serif";
   await ensureFaces(needs);
 
+  // Scoped style per render so concurrent pending-block renders never overwrite each other's CSS!
+  const scope = `sab-md-${++renderSeq}`;
   const style = document.createElement("style");
-  style.textContent = css(options, body);
+  style.textContent = css(options, body, scope);
   const root = document.createElement("div");
-  root.className = "sab-md";
+  root.className = scope;
   root.dir = options.dir;
   root.innerHTML = html; // sanitized by markdownToHtml (GitHub's allowlist)
   document.head.append(style);
@@ -453,12 +466,18 @@ export async function renderMarkdown(source: string, options: MarkdownOptions): 
             .join("")}`
         : "";
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${h}" viewBox="0 0 ${width} ${h}"><style>${faces.join("")}</style>${drawn}${more}</svg>`;
-    return {
+    const rendered: Rendered = {
       svg,
       width,
       height: h,
       hotspots: hotspots.filter((x) => x.rect.y < h), // spots that were cut can't be clicked
     };
+    if (renderCache.size >= MAX_RENDER_CACHE) {
+      const oldest = renderCache.keys().next().value;
+      if (oldest) renderCache.delete(oldest);
+    }
+    renderCache.set(cacheKey, rendered);
+    return rendered;
   } finally {
     root.remove();
     style.remove();

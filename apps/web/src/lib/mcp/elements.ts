@@ -2,7 +2,7 @@
 // Elements come out complete (every field Excalidraw 0.18 keeps), because open editors take them
 // as they are through the realtime relay, without Excalidraw's own restore step.
 import { generateNKeysBetween } from "fractional-indexing";
-import { estimateMarkdownHeight } from "./layout.ts";
+import { analyzeMarkdownLayout, measureTextMetrics } from "./text-metrics.ts";
 
 export type El = Record<string, unknown> & {
   id: string;
@@ -65,14 +65,14 @@ function base(type: string, x: number, y: number, width: number, height: number,
   };
 }
 
-/** a rough text box size: Excalidraw measures exactly once someone edits the text */
-export function measureText(text: string, fontSize: number) {
-  const lines = text.split("\n");
-  const longest = Math.max(1, ...lines.map((l) => [...l].length));
-  return {
-    width: Math.ceil(longest * fontSize * 0.6),
-    height: Math.ceil(lines.length * fontSize * LINE_HEIGHT),
-  };
+/** Font-aware text box size (supports Arabic/RTL, wide/narrow letters, and font kind). */
+export function measureText(
+  value: string,
+  fontSize: number,
+  font: "hand" | "normal" | "code" = "hand",
+) {
+  const m = measureTextMetrics(value, fontSize, font, LINE_HEIGHT);
+  return { width: m.width, height: m.height };
 }
 
 export function shape(
@@ -102,7 +102,8 @@ export function text(
   } = {},
 ) {
   const fontSize = opts.fontSize ?? 20;
-  const size = measureText(value, fontSize);
+  const font = opts.font ?? "hand";
+  const size = measureText(value, fontSize, font);
   return {
     ...base("text", x, y, size.width, size.height, { strokeColor: opts.color }),
     text: value,
@@ -227,8 +228,13 @@ export function markdownBlock(
   } = {},
 ) {
   const width = Math.min(1600, Math.max(240, opts.width ?? 560));
-  // a guess until a browser draws it, good enough that nothing gets placed on top of it
-  const height = estimateMarkdownHeight(source, width, opts.fontSize ?? 20);
+  // accurate estimate using Arabic/table/code/diagram-aware analyzer until rendered
+  const height = analyzeMarkdownLayout(
+    source,
+    width,
+    opts.fontSize ?? 20,
+    opts.look ?? "hand-drawn",
+  ).height;
   return {
     ...image("", x, y, width, height),
     fileId: null,

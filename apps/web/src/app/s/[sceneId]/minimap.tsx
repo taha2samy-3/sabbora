@@ -10,10 +10,19 @@ type Rect = { x: number; y: number; w: number; h: number };
 const W = 220;
 const H = 150;
 const PAD = 8; // px inside the minimap
-const REDRAW_CONTENT_MS = 300;
+const REDRAW_CONTENT_MS = 600;
 const STORAGE_KEY = "sabbora.minimap";
 // the same filter Excalidraw applies to its canvas in dark mode, so the map matches the board
 const DARK_FILTER = "invert(93%) hue-rotate(180deg)";
+const scheduleIdle = (cb: () => void) => {
+  const ric = (
+    window as unknown as {
+      requestIdleCallback?: (fn: () => void, o?: { timeout: number }) => number;
+    }
+  ).requestIdleCallback;
+  if (ric) return ric(cb, { timeout: 1000 });
+  return window.setTimeout(cb, 16);
+};
 
 /** world rect → minimap px mapping that fits `world` centered in the minimap */
 const fitWorld = (world: Rect) => {
@@ -33,12 +42,14 @@ export function Minimap({ api, mod }: { api: ExcalidrawImperativeAPI; mod: Excal
     setOpen(localStorage.getItem(STORAGE_KEY) !== "closed");
   }, []);
 
-  // theme + zen mode, kept in React state for styling
+  // theme + zen mode, kept in React state for styling (only when changed)
   useEffect(
     () =>
       api.onChange((_elements, appState) => {
-        setDark(appState.theme === "dark");
-        setZen(appState.zenModeEnabled);
+        const nextDark = appState.theme === "dark";
+        const nextZen = appState.zenModeEnabled;
+        setDark((prev) => (prev === nextDark ? prev : nextDark));
+        setZen((prev) => (prev === nextZen ? prev : nextZen));
       }),
     [api],
   );
@@ -181,8 +192,9 @@ export function Minimap({ api, mod }: { api: ExcalidrawImperativeAPI; mod: Excal
       const key = `${mod.hashElementsVersion(api.getSceneElements())}|${Object.keys(api.getFiles()).length}|${s.viewBackgroundColor}`;
       if (key !== contentKey) {
         contentKey = key;
-        contentTimer ??= setTimeout(
-          () => renderContent().catch((err) => console.warn("[minimap]", err)),
+        if (contentTimer) clearTimeout(contentTimer);
+        contentTimer = setTimeout(
+          () => scheduleIdle(() => renderContent().catch((err) => console.warn("[minimap]", err))),
           content ? REDRAW_CONTENT_MS : 0,
         );
       }
