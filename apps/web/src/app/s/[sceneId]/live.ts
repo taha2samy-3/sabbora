@@ -201,6 +201,23 @@ export function useLive(opts: {
       // anything changed while we were away goes out again
       sent.clear();
       for (const e of api.getSceneElementsIncludingDeleted()) sent.set(e.id, e.version);
+      // catch up on persisted edits (e.g. MCP/AI writes) committed between SSR load and WS join
+      void (async () => {
+        const res = await fetch(`/api/scenes/${sceneId}`).catch(() => null);
+        if (!res?.ok || closed) return;
+        const body = (await res.json().catch(() => null)) as { elements?: El[] } | null;
+        const incoming = body?.elements;
+        if (!incoming?.length || closed) return;
+        const merged = mod.reconcileElements(
+          api.getSceneElementsIncludingDeleted(),
+          incoming as never,
+          api.getAppState(),
+        );
+        for (const e of incoming) sent.set(e.id, Math.max(sent.get(e.id) ?? -1, e.version));
+        cb.current.onRemoteSync?.(incoming, "server");
+        api.updateScene({ elements: merged, captureUpdate: mod.CaptureUpdateAction.NEVER });
+        loadFiles(incoming);
+      })();
     });
     socket.on("sync", ({ elements, from }: { elements: El[]; from?: string }) => {
       const merged = mod.reconcileElements(
