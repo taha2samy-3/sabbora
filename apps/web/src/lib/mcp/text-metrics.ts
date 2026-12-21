@@ -21,7 +21,7 @@ export function charAdvance(ch: string, font: FontKind = "hand"): number {
     if (ARABIC_RE.test(ch)) return 0.68;
     return 0.6;
   }
-  const fontScale = font === "hand" ? 1.06 : 0.96;
+  const fontScale = font === "hand" ? 1.18 : 1.04;
   if (CJK_RE.test(ch)) return 1.05 * fontScale;
   if (ARABIC_RE.test(ch)) {
     // Marhey (hand) is slightly wider than IBM Plex Sans Arabic (normal)
