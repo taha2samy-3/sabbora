@@ -71,6 +71,10 @@ Space, CAD precision & text sizing
   raster images (mime_type is auto-detected from bytes).
 
 Content & prompts
+- A whiteboard is a 2D spatial canvas, NOT a Word document! Lay out 3-5 visual stations side-by-side
+  horizontally: big drawings first, short bite-sized explanations right beside them (add_explanation).
+  Avoid stacking giant tables or wrapping everything in wireframe frames.
+- In Mermaid sequenceDiagram messages, avoid semicolons (;) and angle brackets (< >) — they break parsing.
 - Diagrams supported in fences & add_diagram: mermaid, plantuml, d2, dot/graphviz, c4plantuml, erd.
 - Prompts: explain_with_drawings, draw_architecture, review_board.`;
 
