@@ -1,6 +1,6 @@
 import { deflateSync } from "node:zlib";
 import { expect, test } from "@playwright/test";
-import { loginAs, sql, useFileInputFallback } from "./helpers.ts";
+import { loginAs, openNotes, sql, useFileInputFallback } from "./helpers.ts";
 
 /** Minimal valid PNG (solid color) built in-memory. */
 function png(w: number, h: number, rgb: [number, number, number]): Buffer {
@@ -562,7 +562,7 @@ test("notes: markdown notes linked to elements, markers, edit, permissions, dele
   const rectId = sql(`select data->'elements'->0->>'id' from scenes where id='${sceneId}'`);
 
   // Notes button → new note for the selection
-  await page.getByTestId("notes-button").click();
+  await openNotes(page);
   const panel = page.getByTestId("notes-panel");
   await expect(panel).toBeVisible();
   await expect(panel.getByText("No notes yet.")).toBeVisible();
@@ -576,7 +576,7 @@ test("notes: markdown notes linked to elements, markers, edit, permissions, dele
   const card = panel.getByTestId("note-card");
   await expect(card.getByRole("heading", { name: "Review" })).toBeVisible();
   await expect(card.locator("strong")).toHaveText("ده آخر مقاس؟");
-  await expect(page.getByTestId("notes-button")).toContainText("1");
+  await expect(page.getByTestId("sidebar-toggle")).toContainText("1");
   await expect
     .poll(() => sql(`select element_ids::text from scene_notes where scene_id='${sceneId}'`))
     .toBe(`["${rectId}"]`);
@@ -585,7 +585,7 @@ test("notes: markdown notes linked to elements, markers, edit, permissions, dele
   // the linked rectangle shows a marker; clicking it opens the note
   const marker = page.getByTestId("note-marker");
   await expect(marker).toHaveCount(1);
-  await page.getByRole("button", { name: "Close notes" }).click();
+  await page.getByTestId("sidebar-toggle").click();
   await expect(panel).toBeHidden();
   await page.screenshot({
     path: "e2e/.results/notes-marker.png",
@@ -663,7 +663,7 @@ test("links to objects: from a note and from a markdown block (with a GitHub ale
 
   // note: "Link to object" → click rectangle B → [Rectangle](#el=B) at the caret
   await deselect();
-  await page.getByTestId("notes-button").click();
+  await openNotes(page);
   const panel = page.getByTestId("notes-panel");
   await panel.getByRole("button", { name: "New note" }).click();
   const box = panel.getByLabel("Note (Markdown)");
@@ -681,7 +681,7 @@ test("links to objects: from a note and from a markdown block (with a GitHub ale
   await panel.getByTestId("note-card").getByRole("link", { name: "Rectangle" }).click();
   await expect(selectedPanel).toBeVisible();
   expect(page.url()).not.toContain("#el=");
-  await page.getByRole("button", { name: "Close notes" }).click();
+  await page.getByTestId("sidebar-toggle").click();
 
   // markdown block with an alert and a link to rectangle A; Ctrl+click the link selects A
   await deselect();
@@ -748,7 +748,7 @@ test("keyboard shortcuts work without clicking the canvas first", async ({ page 
   await page.getByTestId("minimap").click();
   await page.keyboard.press("o");
   await expect(page.getByTestId("toolbar-ellipse")).toBeChecked();
-  await page.getByTestId("notes-button").click();
+  await openNotes(page);
   await page.keyboard.press("Escape");
   await page.keyboard.press("d");
   await expect(page.getByTestId("toolbar-diamond")).toBeChecked();
@@ -833,7 +833,7 @@ test("notes v2: color with default levels, direction, labels, filter, legend; pl
   await page.mouse.move(520, 380, { steps: 5 });
   await page.mouse.up(); // the new rectangle stays selected
 
-  await page.getByTestId("notes-button").click();
+  await openNotes(page);
   const panel = page.getByTestId("notes-panel");
   await panel.getByRole("button", { name: "New note for selection" }).click();
   const box = panel.getByLabel("Note (Markdown)");
@@ -900,7 +900,7 @@ test("notes v2: color with default levels, direction, labels, filter, legend; pl
   await expect(panel.getByTestId("note-meaning").first()).toHaveText("Blocker");
   expect(sql(`select note_legend->>'red' from scenes where id='${sceneId}'`)).toBe("Blocker");
   await page.screenshot({ path: "e2e/.results/notes-v2.png" });
-  await page.getByRole("button", { name: "Close notes" }).click();
+  await page.getByTestId("sidebar-toggle").click();
 
   // a Markdown block editor is just the source: no alert buttons, no "Link to object"
   await page.getByTitle(/^Markdown —/).click();
@@ -1046,7 +1046,7 @@ test("mermaid in notes: preview and saved cards show the drawing as an image", a
   await page.getByRole("button", { name: "New board" }).click();
   await page.waitForURL(/\/s\/scn_/);
   await expect(page.getByTestId("save-status")).toHaveText("Saved");
-  await page.getByTestId("notes-button").click();
+  await openNotes(page);
   const panel = page.getByTestId("notes-panel");
   await panel.getByRole("button", { name: "New note" }).click();
   await panel
@@ -1122,7 +1122,7 @@ test("plantuml via our own Kroki: block and note draw it, the API checks its inp
   await page.screenshot({ path: "e2e/.results/markdown-plantuml.png" });
 
   // a note
-  await page.getByTestId("notes-button").click();
+  await openNotes(page);
   const panel = page.getByTestId("notes-panel");
   await panel.getByRole("button", { name: /^New note/ }).click();
   await panel.getByLabel("Note (Markdown)").fill("```puml\n@startuml\nA -> B: ok\n@enduml\n```");
@@ -1299,7 +1299,7 @@ test("task checkboxes: click to tick in a block (selected, or Ctrl+click) and in
   // a note: editors tick it right in the card
   await page.keyboard.press("Escape");
   await page.mouse.click(1000, 760);
-  await page.getByTestId("notes-button").click();
+  await openNotes(page);
   const panel = page.getByTestId("notes-panel");
   await panel.getByRole("button", { name: "New note" }).click();
   await panel.getByLabel("Note (Markdown)").fill("- [ ] call the client\n- [x] send the plan");
@@ -1343,7 +1343,7 @@ test("code colors (Shiki): fenced code in a block and in a note is highlighted",
   await page.screenshot({ path: "e2e/.results/markdown-shiki.png" });
 
   await page.keyboard.press("Escape");
-  await page.getByTestId("notes-button").click();
+  await openNotes(page);
   const panel = page.getByTestId("notes-panel");
   await panel.getByRole("button", { name: "New note" }).click();
   await panel.getByLabel("Note (Markdown)").fill(code);
@@ -1460,7 +1460,7 @@ test("math (MathJax): inline and display formulas draw in a block and in a note"
   await page.screenshot({ path: "e2e/.results/markdown-math.png" });
 
   await page.keyboard.press("Escape");
-  await page.getByTestId("notes-button").click();
+  await openNotes(page);
   const panel = page.getByTestId("notes-panel");
   await panel.getByRole("button", { name: "New note" }).click();
   await panel.getByLabel("Note (Markdown)").fill(source);
@@ -1548,5 +1548,95 @@ test("drop .mmd / .puml / .md files on the board: each becomes a block", async (
       "# Readme\n- one | ```mermaid\nflowchart LR\n  A --> B\n``` | ```plantuml\n@startuml\nA -> B: hi\n@enduml\n```",
     );
   await page.screenshot({ path: "e2e/.results/drop-files.png" });
+  expect(errors).toEqual([]);
+});
+
+test("one sidebar: library search, sticky notes, comments with replies, presentation", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await loginAs(page, "carol");
+  await page.getByRole("button", { name: "New board" }).click();
+  await page.waitForURL(/\/s\/scn_/);
+  const sceneId = new URL(page.url()).pathname.split("/").pop() ?? "";
+  await expect(page.getByTestId("save-status")).toHaveText("Saved");
+  const count = (where = "true") =>
+    sql(
+      `select count(*) from scenes, jsonb_array_elements(data->'elements') e where id='${sceneId}' and coalesce((e->>'isDeleted')::bool,false)=false and ${where}`,
+    );
+
+  // sticky note: N, click, type (the tool mounts once the editor is ready)
+  await page.getByTestId("toolbar-sticky").waitFor({ state: "attached" });
+  await page.mouse.click(700, 500);
+  await page.keyboard.press("n");
+  await page.mouse.click(400, 350);
+  await page.keyboard.type("Ship it");
+  await page.keyboard.press("Escape");
+  await expect
+    .poll(() => count(`e->'customData'->'sabbora'->>'kind'='sticky'`), { timeout: 15_000 })
+    .toBe("1");
+  await expect.poll(() => count(`e->>'text'='Ship it'`)).toBe("1");
+
+  // library: add the note to the library, then find it by its text
+  await page.mouse.click(400, 350);
+  await page.keyboard.press("Alt+L");
+  // the "+" itself pulses forever and takes no clicks: click its tile
+  await page.locator(".library-unit:has(.library-unit__adder)").first().click();
+  await page.getByTestId("library-search-input").fill("ship");
+  await expect(page.getByTestId("library-search-results").getByRole("button")).toHaveCount(1);
+  await page.getByTestId("library-search-input").fill("nothing-like-this");
+  await expect(page.getByTestId("library-search-empty")).toBeVisible();
+
+  // comments: pin on the board, reply, resolve
+  await page.getByTestId("sidebar-tab-comments").click();
+  await page.getByTestId("comment-add").click();
+  await page.mouse.click(250, 500);
+  await page.getByTestId("comment-input").fill("Is this final?");
+  await page
+    .getByTestId("comment-draft")
+    .getByRole("button", { name: "Comment", exact: true })
+    .click();
+  await expect(page.getByTestId("comment-thread")).toHaveCount(1);
+  await expect(page.getByTestId("comment-pin")).toHaveCount(1);
+  await page.getByTestId("comment-reply").fill("Yes");
+  await page.getByRole("button", { name: "Reply", exact: true }).click();
+  await expect(page.getByTestId("comment")).toHaveCount(2);
+  expect(
+    sql(
+      `select count(*) from comments c join comment_threads t on t.id=c.thread_id where t.scene_id='${sceneId}'`,
+    ),
+  ).toBe("2");
+  await page.getByTestId("comment-resolve").click();
+  await expect(page.getByTestId("comment-pin")).toHaveCount(0);
+  await expect
+    .poll(() =>
+      sql(
+        `select count(*) from comment_threads where scene_id='${sceneId}' and resolved_at is not null`,
+      ),
+    )
+    .toBe("1");
+
+  // notes and stickies are one kind of note: the sticky is listed, then becomes a full note
+  await page.getByTestId("sidebar-tab-notes").click();
+  await expect(page.getByTestId("sticky-card")).toHaveCount(1);
+  await page.getByTestId("sticky-make-note").click();
+  await expect(page.getByTestId("note-card")).toHaveCount(1);
+  await expect(page.getByTestId("note-on-board")).toBeVisible();
+  await expect(page.getByTestId("sticky-card")).toHaveCount(0);
+  await expect
+    .poll(() => sql(`select body from scene_notes where scene_id='${sceneId}'`))
+    .toBe("Ship it");
+
+  // presentation: a frame from the selection, present, leave with Esc
+  await page.mouse.click(400, 350);
+  await page.getByTestId("sidebar-tab-presentation").click();
+  await page.getByTestId("frame-from-selection").click();
+  await expect(page.getByTestId("slide")).toHaveCount(1);
+  await page.getByTestId("present-start").click();
+  await expect(page.getByTestId("present-counter")).toHaveText("1 / 1");
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("present-bar")).toHaveCount(0);
+  await expect.poll(() => count(`e->>'type'='frame'`)).toBe("1");
   expect(errors).toEqual([]);
 });

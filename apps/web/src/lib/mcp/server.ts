@@ -31,6 +31,7 @@ import {
   snap,
   withMeta,
 } from "./cad.ts";
+import { registerCollabMcpTools } from "./collab-tools.ts";
 import {
   bump,
   type El,
@@ -43,6 +44,7 @@ import {
   text,
 } from "./elements.ts";
 import { type Box, boxesOf, boxOf, findSpot, inArea, spaceOf } from "./layout.ts";
+import { registerLibraryMcpTools } from "./library-tools.ts";
 import { registerExtraMcpTools } from "./server-extras.ts";
 import { analyzeTextFit, smartMarkdownWidth } from "./text-metrics.ts";
 
@@ -76,7 +78,21 @@ Content & prompts
   Avoid stacking giant tables or wrapping everything in wireframe frames.
 - In Mermaid sequenceDiagram messages, avoid semicolons (;) and angle brackets (< >) — they break parsing.
 - Diagrams supported in fences & add_diagram: mermaid, plantuml, d2, dot/graphviz, c4plantuml, erd.
-- Prompts: explain_with_drawings, draw_architecture, review_board.`;
+- Icons for well-known things (Kubernetes, RabbitMQ, PostgreSQL, Redis, React, cloud services),
+  in this order:
+  1. list_library: items you already have (editable shapes). Use one only if its name matches.
+  2. search_library_catalog + install_library: a catalog library that names the item.
+  3. search_icons + place_icons: the official logo as an SVG image, downloaded and checked
+     by the server (colored "logos:" / "devicon:" sets first, plain mark before wordmark).
+  4. A plain shape with the name as its label.
+  place_library_items / place_icons answer anchor_id per copy: connect them with add_shapes
+  arrows using from_id / to_id (labelled with what flows). Size icons alike (≈80-120 px) and
+  give each a caption (label) saying its role, e.g. "orders queue · StatefulSet".
+- Comments: list_comments shows review threads; answer with reply_comment, resolve_comment when
+  done, add_comment to ask or point at an element. Notes (add_note) are for longer documents.
+- Presentation: every frame is a slide (create_frame); list_slides / reorder_slides set the order.
+- Prompts: explain_with_drawings, draw_architecture, draw_with_icons, review_board,
+  answer_comments, make_presentation.`;
 
 const color = z
   .string()
@@ -104,7 +120,7 @@ const shapeInput = z.object({
     .string()
     .max(5_000)
     .optional()
-    .describe("the text of a text element, or a label inside a shape"),
+    .describe("the text of a text element, a label inside a shape, or the text on an arrow"),
   font_size: z.number().min(8).max(200).optional(),
   font: z.enum(["hand", "normal", "code"]).optional(),
   stroke_color: color.optional(),
@@ -313,6 +329,27 @@ function buildShapesBatch(
         // an elbow arrow only for an orthogonal route (linear checks); the editor keeps routing it
         elbowed: Boolean(s.routing && s.routing !== "straight"),
       }) as unknown as El;
+      // text on an arrow: bound to it (moves with it), centred on the middle of its path
+      if (s.type === "arrow" && s.text) {
+        const pts = (made.points as [number, number][]) ?? [[0, 0]];
+        const mid = pts[Math.floor((pts.length - 1) / 2)] ?? [0, 0];
+        const next = pts[Math.floor((pts.length - 1) / 2) + 1] ?? mid;
+        const t = text(s.text, 0, 0, {
+          fontSize: s.font_size ?? 16,
+          font: s.font,
+          align: "center",
+          containerId: made.id,
+          color: s.stroke_color,
+        }) as unknown as El;
+        t.x = Number(made.x) + (mid[0] + next[0]) / 2 - Number(t.width) / 2;
+        t.y = Number(made.y) + (mid[1] + next[1]) / 2 - Number(t.height) / 2;
+        t.verticalAlign = "middle";
+        made.boundElements = [
+          ...((made.boundElements as unknown[]) ?? []),
+          { id: t.id, type: "text" },
+        ];
+        added.push(withMeta(t, { layer: elLayer, owner: "ai" }));
+      }
       if (from && to) {
         for (const b of [from, to]) {
           const target = b as unknown as El;
@@ -365,8 +402,17 @@ function buildShapesBatch(
     });
   }
 
+  // a bound text must come after its container (Excalidraw's index invariant): shape labels
+  // after shapes, arrows after shapes, arrow labels after arrows
+  const arrowIds = new Set(added.filter((e) => e.type === "arrow").map((e) => e.id));
   const order = (e: El) =>
-    e.type === "text" && e.containerId ? 1 : e.type === "arrow" || e.type === "line" ? 2 : 0;
+    e.type === "text" && e.containerId
+      ? arrowIds.has(e.containerId as string)
+        ? 3
+        : 1
+      : e.type === "arrow" || e.type === "line"
+        ? 2
+        : 0;
   added.sort((a, b) => order(a) - order(b));
   const changed = [...touched.values()].map((el) => bump(el, { boundElements: el.boundElements }));
   return { added, changed, created };
@@ -1247,6 +1293,8 @@ export function buildMcpServer(actor: Actor) {
 
   // Register workspace, CAD, SVG/image asset, layer, template, checkpoint & Markdown I/O tools
   registerExtraMcpTools(server, db, actor, appUrl);
+  registerLibraryMcpTools(server, db, actor);
+  registerCollabMcpTools(server, db, actor);
 
   // Prompts: ready workflows ("skills") a client can offer
   const prompt = (txt: string) => ({
@@ -1288,9 +1336,52 @@ export function buildMcpServer(actor: Actor) {
 
 1. ${board_id ? `get_board ${board_id}; check folder_rules and start at space.free.right.` : "Check get_workspace_tree, place inside an Architecture folder (create_folder if needed), then create_board."}
 2. Group parts in layers left to right: clients | edge | services | data stores | external systems.
-3. Use one apply_board_ops / add_shapes call with fit_text: true, snap_grid: 20, routing: "orthogonal", and refs (from_ref/to_ref).
-4. Add add_explanation per non-obvious part and a Mermaid/PlantUML/D2 diagram for the key flow.
-5. Run inspect_layout to ensure no overlaps or crossing arrows, then get_link.`),
+3. Icons: for every well-known part (Kubernetes, RabbitMQ/Kafka, PostgreSQL/Redis, React, cloud
+   services) find a picture in this order: list_library → search_library_catalog + install_library →
+   search_icons + place_icons (official logo). Same size for all (≈96 px), a caption each with its
+   role, at: beside for neighbours. Connect their anchor_id with add_shapes arrows (from_id/to_id,
+   labelled with what flows). Only fall back to a plain labelled shape when nothing fits.
+4. Draw the rest (and layer frames/titles) with one apply_board_ops / add_shapes call with fit_text: true,
+   snap_grid: 20, routing: "orthogonal", and refs (from_ref/to_ref).
+5. Add add_explanation per non-obvious part and a Mermaid/PlantUML/D2 diagram for the key flow.
+6. Run inspect_layout to ensure no overlaps or crossing arrows, then get_link.`),
+  );
+
+  server.registerPrompt(
+    "draw_with_icons",
+    {
+      title: "Draw a diagram with real icons and logos",
+      description:
+        "A system or flow drawn with library items and official logos, connected with labelled arrows.",
+      argsSchema: {
+        subject: z
+          .string()
+          .describe("what to draw, e.g. a k8s app: frontend, backend, rabbitmq, database"),
+        board_id: z.string().optional(),
+      },
+    },
+    ({ subject, board_id }) =>
+      prompt(`Draw: ${subject}
+
+1. Plan: list the parts and group them in layers/columns (left to right is the flow).
+   Columns 360 px apart, rows 200 px apart, every icon about 96 px high.
+2. ${board_id ? `get_board ${board_id}: start at space.free.right (or below).` : "create_board with a short title (check get_workspace_tree for a fitting folder first)."}
+3. For each part find a picture, in this order:
+   a. list_library with its name (e.g. "kubernetes"): use an item only if its name matches.
+   b. search_library_catalog, then install_library the library whose item_names contain it.
+   c. search_icons (e.g. "rabbitmq", "postgresql"): take the first colored hit (logos:/devicon:).
+   d. none fits: a rounded rectangle with the name.
+4. Place them: place_library_items for library items (width ≈ 96-140), place_icons for logos
+   (size 96). Give every one a label with its role ("orders · RabbitMQ StatefulSet") and a ref,
+   and use at: { beside: <ref>, side: "right" } so columns line up without overlaps.
+5. Add the frame/container (e.g. the cluster or namespace: a dashed rectangle around everything,
+   with a title text and the platform logo in its corner) and one title text per column.
+6. Connect: one add_shapes call with arrows from_id/to_id = the anchor_id answers, each with a
+   short text saying what flows (HTTP, publish, consume, SQL). routing: "avoid" for arrows that
+   would cross another part.
+7. get_board_image to look at it; fix overlaps (update_elements) and finish with get_link.
+Say in your answer which pictures came from the library, which were downloaded logos, and which
+are plain shapes.`),
   );
 
   server.registerPrompt(
@@ -1309,6 +1400,41 @@ export function buildMcpServer(actor: Actor) {
 1. get_board(detail='cad'), inspect_layout, and get_board_image if helpful.
 2. For each finding, add_note linked to the elements it is about (element_ids), with color levels: red Critical, orange High, yellow Warning, blue Info, teal Tip.
 3. Don't move or change the drawing unless asked. Finish with a concise summary.`),
+  );
+
+  server.registerPrompt(
+    "answer_comments",
+    {
+      title: "Answer the open comments on a board",
+      description: "Read the open review threads, answer each one, fix what is asked when allowed.",
+      argsSchema: { board_id: z.string() },
+    },
+    ({ board_id }) =>
+      prompt(`Answer the open comments on board ${board_id}.
+
+1. list_comments, then get_board(detail='cad') to see the elements each thread points at.
+2. For each thread: reply_comment with a short, concrete answer. If it asks for a change you can make (and you may edit), make it, then say what you changed.
+3. resolve_comment only threads whose question is fully answered; leave the rest open.
+4. Finish with a summary: answered, changed, still open.`),
+  );
+
+  server.registerPrompt(
+    "make_presentation",
+    {
+      title: "Turn a board into a presentation",
+      description: "Group a board into frames (slides) in a sensible order, ready to present.",
+      argsSchema: {
+        board_id: z.string(),
+        story: z.string().optional().describe("what the talk should tell, in order"),
+      },
+    },
+    ({ board_id, story }) =>
+      prompt(`Make a presentation from board ${board_id}${story ? `, telling: ${story}` : ""}.
+
+1. get_board(detail='cad') and list_slides to see what is there and which frames exist.
+2. Plan 3-8 slides: a title slide, then one idea per slide. Each slide is a 16:9 frame (e.g. 1600x900) made with create_frame around the elements it shows; add short titles with add_shapes text where needed. Keep frames apart (no overlap).
+3. reorder_slides in talk order and name frames clearly ("1 · Overview").
+4. Tell the user to open the Presentation tab and press Present (arrows to move, Esc to leave).`),
   );
 
   return server;

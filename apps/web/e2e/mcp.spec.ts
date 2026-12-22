@@ -1,7 +1,7 @@
 // MCP server (ADR 0034): a personal access token from the account page drives the board over MCP;
 // an open editor shows the result live and renders the Markdown and Mermaid blocks it added.
 import { expect, type Page, test } from "@playwright/test";
-import { loginAs, sql } from "./helpers.ts";
+import { loginAs, openNotes, sql } from "./helpers.ts";
 
 async function newToken(page: Page, name: string, access: "Read and write" | "Read only") {
   await page.goto("/account");
@@ -191,7 +191,7 @@ test("images in Markdown (ADR 0038): board images render in blocks and notes, ou
     )
     .toBe("1");
 
-  await page.getByTestId("notes-button").click();
+  await openNotes(page);
   const note = page.getByTestId("note-card");
   await expect(note.locator("img.md-img")).toHaveAttribute("src", up.path);
   await expect(note.locator(".md-img-blocked")).toHaveText("[image: x]");
@@ -356,4 +356,76 @@ test("MCP workspace folders, CAD tools, raw SVG upload, checkpoints, and templat
   await call(page, token, "restore_version", { board_id: board.id, version_id: versions[0].id });
   const { value: restored } = await call(page, token, "get_board", { board_id: board.id });
   expect(restored.element_count).toBe(0);
+});
+
+test("libraries over MCP (ADR 0041): save to the library, place with labels, connect, sync with the editor", async ({
+  page,
+  baseURL,
+}) => {
+  await loginAs(page, "bob");
+  const token = await newToken(page, "e2e library", "Read and write");
+  const { value: board } = await call(page, token, "create_board", { title: "Library" });
+  const { value: drawn } = await call(page, token, "add_shapes", {
+    board_id: board.id,
+    shapes: [{ type: "ellipse", ref: "db", x: 0, y: 0, width: 120, height: 80, text: "DB" }],
+  });
+
+  // board elements become a library item (the label comes along)
+  const { value: saved } = await call(page, token, "add_to_library", {
+    board_id: board.id,
+    element_ids: [drawn.created[0].id],
+    name: "Database icon",
+  });
+  expect(saved).toMatchObject({ name: "Database icon", element_count: 2, width: 120, height: 80 });
+  const { value: found } = await call(page, token, "list_library", { query: "database" });
+  expect(found.items.map((i: { id: string }) => i.id)).toContain(saved.id);
+
+  // two copies, the second beside the first, with captions; arrows attach to their anchors
+  const { value: placed } = await call(page, token, "place_library_items", {
+    board_id: board.id,
+    placements: [
+      { item_id: saved.id, ref: "a", x: 0, y: 300, label: "primary", width: 240 },
+      {
+        item_id: saved.id,
+        ref: "b",
+        at: { beside: "a", side: "right", gap: 120 },
+        label: "replica",
+      },
+    ],
+  });
+  const [a, b] = placed.placed;
+  expect(a).toMatchObject({ x: 0, y: 300, width: 240 });
+  expect(b.x).toBeGreaterThanOrEqual(a.x + a.width + 120);
+  expect(a.anchor_id).toBeTruthy();
+  const { value: arrow } = await call(page, token, "add_shapes", {
+    board_id: board.id,
+    shapes: [{ type: "arrow", from_id: a.anchor_id, to_id: b.anchor_id, label: "replicates" }],
+  });
+  expect(arrow.created.length).toBeGreaterThan(0);
+
+  // the editor's library is the same one; a save from a tab that loaded earlier keeps AI items
+  const origin = { origin: new URL(baseURL ?? "http://sabbora.localhost").origin };
+  const lib = await (await page.request.get("/api/library")).json();
+  expect(lib.items.map((i: { id: string }) => i.id)).toContain(saved.id);
+  const put = await page.request.put("/api/library", {
+    headers: origin,
+    data: { items: [], baseIds: [] },
+  });
+  expect(put.status()).toBe(200);
+  expect((await put.json()).items.map((i: { id: string }) => i.id)).toContain(saved.id);
+  // without the same origin a browser session can't change it
+  expect(
+    (await page.request.put("/api/library", { data: { items: [], baseIds: [] } })).status(),
+  ).toBe(403);
+
+  // installing from a host that isn't allowed is refused before any download
+  const { error } = await call(page, token, "install_library", {
+    url: "https://example.com/evil.excalidrawlib",
+  });
+  expect(error).toMatch(/not an allowed library host/);
+
+  const { value: removed } = await call(page, token, "remove_library_items", {
+    item_ids: [saved.id],
+  });
+  expect(removed.removed).toBe(1);
 });

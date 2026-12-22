@@ -35,6 +35,8 @@ const PERMISSIONS_CHANNEL = "sab:permissions";
 const SCENE_ELEMENTS_CHANNEL = "sab:scene-elements";
 const SESSION_REVOKED_CHANNEL = "session:revoked";
 const AI_STATUS_CHANNEL = "sab:ai-status";
+/** comments or notes on a board changed (plan 0001): open editors fetch them again */
+const BOARD_EVENT_CHANNEL = "sab:board-event";
 const RECHECK_EVERY_MS = 60_000;
 const RENDER_CLAIM_TTL_MS = 30_000;
 
@@ -146,6 +148,15 @@ if (REDIS_URL) {
     } catch {}
     if (typeof body.sceneId !== "string") return;
     io.local.to(room(body.sceneId)).emit("ai-status", body);
+  });
+  await events.subscribe(BOARD_EVENT_CHANNEL, (message) => {
+    let body: { sceneId?: unknown; kind?: unknown } = {};
+    try {
+      body = JSON.parse(message) as typeof body;
+    } catch {}
+    if (typeof body.sceneId !== "string" || (body.kind !== "comments" && body.kind !== "notes"))
+      return;
+    io.local.to(room(body.sceneId)).emit("board-event", { kind: body.kind });
   });
 }
 

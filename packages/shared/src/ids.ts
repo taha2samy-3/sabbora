@@ -18,6 +18,8 @@ export const ID_PREFIXES = {
   version: "ver",
   template: "tpl",
   sceneLink: "slk",
+  commentThread: "cth",
+  comment: "cmt",
 } as const;
 
 export type IdKind = keyof typeof ID_PREFIXES;

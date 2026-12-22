@@ -2,6 +2,8 @@
 // Tables are plural (`user` is reserved in Postgres). Later phases add groups, shares, scenes…
 import { sql } from "drizzle-orm";
 import {
+  boolean,
+  doublePrecision,
   index,
   integer,
   jsonb,
@@ -306,6 +308,48 @@ export const sceneNotes = pgTable(
   (t) => [index("scene_notes_scene_idx").on(t.sceneId, t.createdAt)],
 );
 
+// ── Comments (P3.4, plan 0001 step 2): threads pinned to a spot or an element, with replies ──
+export const commentThreads = pgTable(
+  "comment_threads",
+  {
+    id: text("id").primaryKey(),
+    sceneId: text("scene_id")
+      .notNull()
+      .references(() => scenes.id, { onDelete: "cascade" }),
+    /** the element the pin follows; when it's gone the pin stays at x,y */
+    elementId: text("element_id"),
+    /** scene coordinates of the pin (relative to the element's top-left when elementId is set) */
+    x: doublePrecision("x").notNull().default(0),
+    y: doublePrecision("y").notNull().default(0),
+    resolvedAt: ts("resolved_at"),
+    resolvedBy: text("resolved_by").references(() => users.id, { onDelete: "set null" }),
+    createdBy: text("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    /** the newest message: threads sort by it */
+    updatedAt: ts("updated_at").notNull().defaultNow(),
+  },
+  (t) => [index("comment_threads_scene_idx").on(t.sceneId, t.updatedAt)],
+);
+
+export const comments = pgTable(
+  "comments",
+  {
+    id: text("id").primaryKey(),
+    threadId: text("thread_id")
+      .notNull()
+      .references(() => commentThreads.id, { onDelete: "cascade" }),
+    body: text("body").notNull(),
+    /** user ids @mentioned in the body */
+    mentions: jsonb("mentions").$type<string[]>().notNull().default([]),
+    /** written by an AI assistant over MCP on the author's behalf */
+    viaAi: boolean("via_ai").notNull().default(false),
+    authorId: text("author_id").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    editedAt: ts("edited_at"),
+  },
+  (t) => [index("comments_thread_idx").on(t.threadId, t.createdAt)],
+);
+
 // ── Phase 2: groups and sharing (spec 04 §6.2–6.5, ADR 0030) ──
 
 export type GroupSource = "idp" | "local";
@@ -493,3 +537,19 @@ export const templates = pgTable(
   },
   (t) => [index("templates_space_kind_idx").on(t.spaceId, t.kind)],
 );
+
+/**
+ * A person's Excalidraw library (ADR 0041): the items in the editor's Library panel, kept on
+ * the server so they follow the person across browsers and the AI can use them over MCP.
+ */
+export const userLibraries = pgTable("user_libraries", {
+  userId: text("user_id")
+    .primaryKey()
+    .references(() => users.id, { onDelete: "cascade" }),
+  /** Excalidraw LibraryItem[] (id, status, elements, created, name) */
+  items: jsonb("items").$type<Record<string, unknown>[]>().notNull().default([]),
+  /** installed libraries: key → { name, url, catalogId, installedAt, itemIds } */
+  sources: jsonb("sources").$type<Record<string, unknown>>().notNull().default({}),
+  version: integer("version").notNull().default(0),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+});

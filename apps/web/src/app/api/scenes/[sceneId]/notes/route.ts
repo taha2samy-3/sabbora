@@ -12,6 +12,7 @@ import {
   readBody,
   requireApiUser,
 } from "../../../../../lib/http.ts";
+import { boardEvent } from "../../../../../lib/live-events.ts";
 import { effectiveLegend, legendSchema } from "../../../../../lib/note-style.ts";
 import {
   createNoteSchema,
@@ -79,6 +80,7 @@ export function POST(req: NextRequest, { params }: Ctx) {
       })
       .returning();
     if (!note) throw new HttpError(500, "insert failed");
+    void boardEvent(sceneId, "notes");
     return Response.json(
       { note: noteDto(note, new Map([[user.id, user.name]]), user.id) },
       { status: 201 },

@@ -27,3 +27,9 @@
 - **Root:** A single local account for initial setup and emergencies, not for daily use.
 
 - [CHANGELOG.md](CHANGELOG.md): Log of what has been built and what remains
+
+## Plans
+
+| Plan | What | Status |
+|---|---|---|
+| [plans/0001-sidebar-like-excalidraw.md](plans/0001-sidebar-like-excalidraw.md) | One sidebar like Excalidraw: Search, Library with search, Notes, Comments, Presentation, sticky notes | In progress |

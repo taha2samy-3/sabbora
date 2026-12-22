@@ -324,3 +324,134 @@ body[data-md-block-selected="true"] .excalidraw .HintViewer::after {
 .dark .note-md a {
   color: #74b0f0;
 }
+
+/* One sidebar (plan 0001): our header button opens it, so Excalidraw's own "Library" button goes */
+.excalidraw .layer-ui__wrapper .default-sidebar-trigger {
+  display: none;
+}
+.excalidraw .default-sidebar .sab-notes-tab {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* search box on top of the Library tab; colors come from Excalidraw's variables (dark mode too) */
+.excalidraw .default-sidebar .layer-ui__library[data-searching] > :not(.sab-library-search) {
+  display: none;
+}
+.excalidraw .sab-library-search .sab-search-field {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  height: 2.25rem;
+  padding: 0 0.625rem;
+  border: 1px solid var(--default-border-color);
+  border-radius: var(--border-radius-lg, 0.5rem);
+  background: var(--input-bg-color, var(--island-bg-color));
+  color: var(--text-primary-color);
+}
+.excalidraw .sab-library-search .sab-search-field:focus-within {
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 1px var(--color-primary);
+}
+.excalidraw .sab-library-search .sab-search-field input[type="search"] {
+  flex: 1;
+  min-width: 0;
+  height: auto;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  box-shadow: none;
+  background: transparent;
+  color: inherit;
+  font-size: 0.875rem;
+}
+.excalidraw .sab-library-search .sab-search-field input::-webkit-search-cancel-button {
+  display: none;
+}
+.excalidraw .sab-library-search .sab-icon-button {
+  display: flex;
+  padding: 0.25rem;
+  border-radius: 0.25rem;
+  opacity: 0.7;
+}
+.excalidraw .sab-library-search .sab-icon-button:hover {
+  opacity: 1;
+  background: var(--button-hover-bg, rgba(0, 0, 0, 0.06));
+}
+.excalidraw .sab-library-search .sab-section-title {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--color-primary);
+}
+.excalidraw .sab-library-search .sab-empty {
+  font-size: 0.75rem;
+  line-height: 1.4;
+  color: var(--color-gray-50, #868e96);
+}
+.excalidraw .sab-library-search .sab-library-tile {
+  display: flex;
+  width: 100%;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.25rem;
+  border: 1px solid var(--default-border-color);
+  border-radius: var(--border-radius-lg, 0.5rem);
+  background: var(--island-bg-color);
+  cursor: pointer;
+}
+.excalidraw .sab-library-search .sab-library-tile:hover:not(:disabled) {
+  border-color: var(--color-primary);
+}
+/* biome-ignore lint/style/noDescendingSpecificity: scoped to our search box; unrelated to the earlier rules */
+.excalidraw .sab-library-search .sab-library-tile:focus-visible {
+  border-color: var(--color-primary);
+  outline: 0;
+}
+/* biome-ignore lint/style/noDescendingSpecificity: scoped to our search box; unrelated to the earlier rules */
+.excalidraw .sab-library-search .sab-library-tile:disabled {
+  cursor: default;
+}
+.excalidraw .sab-library-search .sab-tile-preview {
+  display: flex;
+  width: 100%;
+  aspect-ratio: 1;
+  align-items: center;
+  justify-content: center;
+}
+.excalidraw .sab-library-search .sab-tile-preview svg {
+  max-width: 100%;
+  max-height: 100%;
+}
+.excalidraw .sab-library-search .sab-tile-name {
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.6875rem;
+  color: var(--text-primary-color);
+}
+
+/* placing a comment pin: Excalidraw sets the canvas cursor inline, so only !important wins */
+body[data-comment-placing="true"] .excalidraw canvas {
+  /* biome-ignore lint/complexity/noImportantStyles: overrides Excalidraw's inline cursor */
+  cursor: crosshair !important;
+}
+
+/* presenting (plan 0001 step 3): only the slide and the bottom bar */
+body[data-presenting="true"] [data-testid="minimap"],
+body[data-presenting="true"] [data-testid="note-marker"],
+body[data-presenting="true"] [data-testid="comment-pin"],
+body[data-presenting="true"] .excalidraw .layer-ui__wrapper__footer,
+body[data-presenting="true"] .excalidraw .layer-ui__wrapper__top-right,
+body[data-presenting="true"] .excalidraw .main-menu-trigger {
+  display: none;
+}
+/* biome-ignore lint/style/noDescendingSpecificity: our slide thumbnails, unrelated to the earlier rules */
+.sab-slide-thumb svg {
+  max-width: 100%;
+  max-height: 100%;
+}

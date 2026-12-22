@@ -266,6 +266,10 @@ export function useLive(opts: {
       showPeers();
     });
     socket.on("ai-status", (status: AiStatus) => setAiStatus(status));
+    // comments or notes changed: their panels listen for this and fetch again
+    socket.on("board-event", (e: { kind: string }) =>
+      window.dispatchEvent(new CustomEvent("sab:board-event", { detail: e })),
+    );
     socket.on("role", ({ role }: { role: Role }) => cb.current.onRole(role));
     socket.on("access-removed", () => cb.current.onRemoved("access"));
     socket.on("signed-out", () => cb.current.onRemoved("signed-out"));

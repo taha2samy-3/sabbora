@@ -259,7 +259,7 @@ export function Minimap({ api, mod }: { api: ExcalidrawImperativeAPI; mod: Excal
   };
 
   return (
-    <div className="pointer-events-none absolute right-4 bottom-16 z-10 hidden flex-col items-end gap-1 sm:flex">
+    <div className="pointer-events-none absolute bottom-16 left-4 z-10 hidden flex-col items-start gap-1 sm:flex">
       {open && (
         <canvas
           ref={canvasRef}
