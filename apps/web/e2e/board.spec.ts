@@ -1593,7 +1593,10 @@ test("one sidebar: library search, sticky notes, comments with replies, presenta
   await page.getByTestId("comment-add").click();
   await page.mouse.click(250, 500);
   await page.getByTestId("comment-input").fill("Is this final?");
-  await page.getByTestId("comment-draft").getByRole("button", { name: "Comment" }).click();
+  await page
+    .getByTestId("comment-draft")
+    .getByRole("button", { name: "Comment", exact: true })
+    .click();
   await expect(page.getByTestId("comment-thread")).toHaveCount(1);
   await expect(page.getByTestId("comment-pin")).toHaveCount(1);
   await page.getByTestId("comment-reply").fill("Yes");
