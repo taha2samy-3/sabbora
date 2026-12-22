@@ -13,3 +13,4 @@ next-env.d.ts
 .DS_Store
 apps/web/public/excalidraw/
 apps/web/e2e/.results/
+test-results/

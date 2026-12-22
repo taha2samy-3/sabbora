@@ -3,7 +3,7 @@ import type { NextRequest } from "next/server";
 import { z } from "zod";
 import { getDb } from "../../../lib/db.ts";
 import { assertSameOrigin, HttpError, handle, requireApiUser } from "../../../lib/http.ts";
-import { getLibrary, saveFromEditor } from "../../../lib/library.ts";
+import { getLibrary, saveFromEditor, sourceIndex } from "../../../lib/library.ts";
 import { MAX_LIBRARY_BYTES } from "../../../lib/library-core.ts";
 
 /** the library; `?since=<version>` answers `{ unchanged: true }` when nothing changed */
@@ -14,7 +14,8 @@ export function GET(req: NextRequest) {
     const since = Number(req.nextUrl.searchParams.get("since") ?? Number.NaN);
     if (since === lib.version) return Response.json({ unchanged: true, version: lib.version });
     return Response.json(
-      { items: lib.items, version: lib.version },
+      // which library each item came from, so the editor's search finds "IT Logos" items too
+      { items: lib.items, version: lib.version, sources: Object.fromEntries(sourceIndex(lib)) },
       { headers: { "cache-control": "no-store" } },
     );
   });

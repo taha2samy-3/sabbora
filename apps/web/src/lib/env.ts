@@ -80,6 +80,14 @@ const schema = z.object({
     .union([z.url(), z.literal("")])
     .default("https://libraries.excalidraw.com")
     .transform((u) => u.replace(/\/+$/, "")),
+  /**
+   * Icons and logos (ADR 0041): an Iconify API the server may search and download SVGs from.
+   * Empty = off (air-gapped), or point it at a self-hosted Iconify API.
+   */
+  ICON_SOURCE_URL: z
+    .union([z.url(), z.literal("")])
+    .default("https://api.iconify.design")
+    .transform((u) => u.replace(/\/+$/, "")),
   /** more hosts (comma separated) whose https .excalidrawlib files may be installed by URL */
   LIBRARY_ALLOWED_HOSTS: z.string().default(""),
 

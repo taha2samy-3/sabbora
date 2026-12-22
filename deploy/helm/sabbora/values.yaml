@@ -46,6 +46,8 @@ policy:
   # or an internal mirror with the same layout), and more hosts allowed for .excalidrawlib URLs
   libraryCatalogUrl: "https://libraries.excalidraw.com"
   libraryAllowedHosts: ""
+  # logos and icons the AI can place (an Iconify API; "" = off, or a self-hosted one)
+  iconSourceUrl: "https://api.iconify.design"
 
 teams:
   enabled: false

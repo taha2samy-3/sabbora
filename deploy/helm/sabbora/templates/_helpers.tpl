@@ -101,6 +101,8 @@ app.kubernetes.io/component: {{ index . 1 }}
   value: {{ .Values.policy.libraryCatalogUrl | quote }}
 - name: LIBRARY_ALLOWED_HOSTS
   value: {{ .Values.policy.libraryAllowedHosts | quote }}
+- name: ICON_SOURCE_URL
+  value: {{ .Values.policy.iconSourceUrl | quote }}
 - name: TEAMS_ENABLED
   value: {{ .Values.teams.enabled | quote }}
 - name: TEAMS_APP_ID

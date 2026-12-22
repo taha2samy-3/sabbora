@@ -6,6 +6,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { DbLike } from "@sabbora/db";
 import { z } from "zod";
 import { HttpError } from "../http.ts";
+import { iconSvg, searchIcons } from "../icons.ts";
 import {
   catalogPreviewUrl,
   getCatalog,
@@ -26,8 +27,8 @@ import {
   searchCatalog,
   searchItems,
 } from "../library-core.ts";
-import { type Actor, liveElements, mutateBoard, openBoard } from "./board-ops.ts";
-import { type El, text } from "./elements.ts";
+import { type Actor, liveElements, mutateBoard, openBoard, storeImage } from "./board-ops.ts";
+import { type El, image, text } from "./elements.ts";
 import { type Box, boxesOf, boxOf, findSpot } from "./layout.ts";
 
 const json = (value: unknown) => ({
@@ -281,6 +282,111 @@ export function registerLibraryMcpTools(server: McpServer, db: DbLike, actor: Ac
                 anchor_id: anchor?.id ?? null,
                 label_id: labelId,
                 element_ids: els.map((e) => e.id),
+                x: r(box.x),
+                y: r(box.y),
+                width: r(box.width),
+                height: r(box.height),
+              });
+            }
+            return { added, result: { placed } };
+          }),
+        );
+      }),
+  );
+
+  server.registerTool(
+    "search_icons",
+    {
+      description:
+        "Search logos and icons on the internet (Iconify: brand logos like rabbitmq, postgresql, redis, nginx, react, kubernetes, aws, plus general icons). Answers icon names (set:name), colored logos first. Put them on a board with place_icons. Use when the library has no good item.",
+      inputSchema: {
+        query: z.string().min(1).max(100),
+        style: z.enum(["color", "mono", "any"]).optional().describe("default any (colored first)"),
+        limit: z.number().int().min(1).max(40).optional().describe("default 12"),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ query, style, limit }) =>
+      run(async () => json(await searchIcons(query, limit ?? 12, style ?? "any"))),
+  );
+
+  const iconPlacement = z.object({
+    icon: z.string().describe("set:name from search_icons, e.g. logos:rabbitmq-icon"),
+    ref: z.string().max(64).optional(),
+    x: z.number().optional(),
+    y: z.number().optional(),
+    at: placement.shape.at,
+    size: z.number().min(16).max(1000).optional().describe("height in px, default 96"),
+    label: z.string().max(200).optional().describe("a caption under the icon"),
+  });
+
+  server.registerTool(
+    "place_icons",
+    {
+      description:
+        "Download icons (from search_icons) as SVG images, check them, upload them to the board and place them: at x/y, beside an element or an earlier placement (at), or in the next free spot. Each answers anchor_id for add_shapes arrows (from_id / to_id).",
+      inputSchema: { board_id: z.string(), placements: z.array(iconPlacement).min(1).max(50) },
+    },
+    async ({ board_id, placements }) =>
+      run(async () => {
+        // download and store first (each SVG goes through the board's image checks)
+        const stored = new Map<string, Awaited<ReturnType<typeof storeImage>>>();
+        for (const icon of new Set(placements.map((p) => p.icon))) {
+          const bytes = await iconSvg(icon);
+          stored.set(icon, await storeImage(db, actor, board_id, bytes, "image/svg+xml"));
+        }
+        return json(
+          await mutateBoard(db, actor, board_id, "place_icons", async ({ live }) => {
+            const boxes: Box[] = boxesOf(live as Record<string, unknown>[]);
+            const refs = new Map<string, Box>();
+            const added: El[] = [];
+            const placed = [];
+            for (const p of placements) {
+              const file = stored.get(p.icon);
+              if (!file) continue;
+              const h0 = p.size ?? 96;
+              const w0 = Math.round((h0 * file.rawSize.width) / Math.max(1, file.rawSize.height));
+              const h = h0 + (p.label ? 32 : 0);
+              let spot: { x: number; y: number };
+              if (p.x !== undefined && p.y !== undefined) spot = { x: p.x, y: p.y };
+              else if (p.at) {
+                const near =
+                  refs.get(p.at.beside) ??
+                  (() => {
+                    const el = live.find((e) => e.id === p.at?.beside);
+                    return el ? boxOf(el as Record<string, unknown>) : undefined;
+                  })();
+                if (!near) throw new HttpError(404, `at.beside ${p.at.beside} is not on the board`);
+                spot = findSpot(boxes, Math.max(w0, 120), h, {
+                  near,
+                  side: p.at.side,
+                  gap: p.at.gap,
+                });
+              } else spot = findSpot(boxes, Math.max(w0, 120), h, {});
+              const img = image(file.fileId, spot.x, spot.y, w0, h0) as unknown as El;
+              const els: El[] = [img];
+              let labelId: string | null = null;
+              if (p.label) {
+                const t = text(p.label, spot.x + w0 / 2, spot.y + h0 + 8, {
+                  fontSize: 16,
+                  align: "center",
+                }) as unknown as El;
+                t.x = Number(t.x) - Number(t.width) / 2;
+                labelId = t.id;
+                els.push(t);
+                const g = randomGroup();
+                for (const e of els) e.groupIds = [g];
+              }
+              const box = { x: spot.x, y: spot.y, width: w0, height: h };
+              boxes.push(box);
+              if (p.ref) refs.set(p.ref, box);
+              added.push(...els);
+              placed.push({
+                ref: p.ref ?? null,
+                icon: p.icon,
+                anchor_id: img.id,
+                label_id: labelId,
+                file_id: file.fileId,
                 x: r(box.x),
                 y: r(box.y),
                 width: r(box.width),

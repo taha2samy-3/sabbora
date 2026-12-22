@@ -30,3 +30,10 @@ export async function useFileInputFallback(page: Page) {
     delete (window as any).showOpenFilePicker;
   });
 }
+
+/** opens the board sidebar on its Notes tab (plan 0001: one sidebar for search, library and notes) */
+export async function openNotes(page: Page) {
+  await page.getByTestId("sidebar-toggle").click();
+  await page.getByTestId("sidebar-tab-notes").click();
+  await page.getByTestId("notes-panel").waitFor();
+}

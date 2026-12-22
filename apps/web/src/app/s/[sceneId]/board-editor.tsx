@@ -1,5 +1,6 @@
 "use client";
 // The board editor (P1.2–P1.4): Excalidraw + autosave + image files + thumbnails.
+import { LibrarySearch } from "./library-search.tsx";
 import { useLibrarySync } from "./library-sync.ts";
 import { appStateSig, orderChanged } from "./save-helpers.ts";
 import "@excalidraw/excalidraw/index.css";
@@ -13,6 +14,7 @@ import {
   CloudCheck,
   Eye,
   Loader2,
+  PanelRight,
   Pencil,
   Share2,
   StickyNote,
@@ -34,6 +36,7 @@ import { MarkdownBlocks } from "./markdown/markdown-blocks.tsx";
 import { Minimap } from "./minimap.tsx";
 import { NotesPanel } from "./notes/notes-panel.tsx";
 import { smoothZoom } from "./smooth-zoom.ts";
+import { StickyNotes } from "./sticky-notes.tsx";
 
 // fonts are served by us, never from a CDN (ADR 0022); Arabic glyphs come from our font (ADR 0025)
 if (typeof window !== "undefined") {
@@ -143,9 +146,33 @@ export function BoardEditor(props: Props) {
   const [title, setTitle] = useState(props.title);
   const [editorApi, setEditorApi] = useState<ExcalidrawImperativeAPI | null>(null);
   // the Library panel lives on the server (ADR 0041): it follows the person and the AI can use it
-  const onLibraryChange = useLibrarySync(editorApi);
+  const library = useLibrarySync(editorApi);
   const [mod, setMod] = useState<ExcalidrawModule | null>(null);
-  const [notesOpen, setNotesOpen] = useState(false);
+  /** the one sidebar (plan 0001): which tab is open, null when closed */
+  const [sidebarTab, setSidebarTab] = useState<string | null>(null);
+  const lastTab = useRef("library");
+  const [notesHost, setNotesHost] = useState<HTMLDivElement | null>(null);
+  // docked by default: an undocked sidebar closes on any click on the board, which would get in
+  // the way of linking a note to an element. The pin button changes it, remembered per browser.
+  const [docked, setDocked] = useState(
+    () => typeof window === "undefined" || localStorage.getItem("sab:sidebar-docked") !== "0",
+  );
+  const onDock = useCallback((d: boolean) => {
+    setDocked(d);
+    localStorage.setItem("sab:sidebar-docked", d ? "1" : "0");
+  }, []);
+  const notesOpen = sidebarTab === "notes";
+  const openSidebar = useCallback(
+    (tab: string | null) => {
+      if (!editorApi) return;
+      editorApi.toggleSidebar({ name: "default", tab: tab ?? undefined, force: tab !== null });
+    },
+    [editorApi],
+  );
+  const setNotesOpen = useCallback(
+    (open: boolean) => openSidebar(open ? "notes" : null),
+    [openSidebar],
+  );
   const [noteCount, setNoteCount] = useState(0);
 
   // read once on mount; later prop changes must not reset the canvas
@@ -503,6 +530,21 @@ export function BoardEditor(props: Props) {
   // zoom buttons/shortcuts scale the cached drawing and re-draw once when the zoom settles
   useEffect(() => (editorApi ? smoothZoom(editorApi) : undefined), [editorApi]);
 
+  // Alt+L opens the library and Alt+N the notes (again closes); Ctrl+F stays Excalidraw's search
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      const tab = e.code === "KeyL" ? "library" : e.code === "KeyN" ? "notes" : null;
+      if (!tab) return;
+      const t = e.target as HTMLElement | null;
+      if (t?.closest("input, textarea, [contenteditable='true']")) return;
+      e.preventDefault();
+      openSidebar(sidebarTab === tab ? null : tab);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [openSidebar, sidebarTab]);
+
   // track drags on the board: save() waits for the pointer to come up
   useEffect(() => {
     const down = (e: PointerEvent) => {
@@ -725,19 +767,24 @@ export function BoardEditor(props: Props) {
 
         <button
           type="button"
-          data-testid="notes-button"
-          aria-pressed={notesOpen}
-          onClick={() => setNotesOpen((o) => !o)}
+          data-testid="sidebar-toggle"
+          // Excalidraw keeps its sidebar open when a click lands on a .sidebar-trigger
+          aria-pressed={sidebarTab !== null}
+          aria-label={sidebarTab ? "Close sidebar" : "Open sidebar"}
+          title="Library, notes and search (Alt+L, Alt+N, Ctrl+F)"
+          onClick={() => openSidebar(sidebarTab ? null : lastTab.current)}
           className={button(
             "ghost",
             "sm",
-            notesOpen ? "bg-brand-soft text-brand-strong hover:bg-brand-soft" : "",
+            `sidebar-trigger relative ${sidebarTab ? "bg-brand-soft text-brand-strong hover:bg-brand-soft" : ""}`,
           )}
         >
-          <StickyNote className="h-3.5 w-3.5" aria-hidden />
-          Notes
+          <PanelRight className="h-4 w-4" aria-hidden />
           {noteCount ? (
-            <span className="min-w-4 rounded-full bg-brand px-1 text-center text-[10px] leading-4 text-white">
+            <span
+              className="absolute -top-1 -end-1 min-w-4 rounded-full bg-brand px-1 text-center text-[10px] leading-4 text-white"
+              title={`${noteCount} notes`}
+            >
               {noteCount}
             </span>
           ) : null}
@@ -766,16 +813,49 @@ export function BoardEditor(props: Props) {
           autoFocus
           name={title}
           UIOptions={{ canvasActions: { toggleTheme: true } }}
-          onLibraryChange={onLibraryChange}
+          onLibraryChange={library.onLibraryChange}
           // "Browse libraries" comes back here with #addLibrary=<url>
           libraryReturnUrl={
             typeof window === "undefined" ? undefined : window.location.href.split("#")[0]
           }
-        />
+        >
+          {/* one sidebar with Search, Library and Notes (plan 0001); our header button opens it */}
+          {mod && (
+            <mod.DefaultSidebar
+              docked={docked}
+              onDock={onDock}
+              onStateChange={(st) => {
+                const tab = st?.name === "default" ? (st.tab ?? "library") : null;
+                if (tab) lastTab.current = tab;
+                setSidebarTab(tab);
+              }}
+            >
+              <mod.DefaultSidebar.TabTriggers>
+                <mod.Sidebar.TabTrigger tab="notes" title="Notes" data-testid="sidebar-tab-notes">
+                  <StickyNote className="h-4 w-4" aria-hidden />
+                </mod.Sidebar.TabTrigger>
+              </mod.DefaultSidebar.TabTriggers>
+              <mod.Sidebar.Tab tab="notes" className="sab-notes-tab">
+                <div ref={setNotesHost} className="h-full min-h-0" />
+              </mod.Sidebar.Tab>
+            </mod.DefaultSidebar>
+          )}
+        </Excalidraw>
+        {editorApi && mod && (
+          <LibrarySearch
+            api={editorApi}
+            mod={mod}
+            items={library.items}
+            sources={library.sources}
+            open={sidebarTab === "library"}
+            canEdit={canEdit}
+          />
+        )}
         {editorApi && mod && canEdit && <ConnectionPoints api={editorApi} mod={mod} />}
         {editorApi && mod && canEdit && (
           <MarkdownBlocks api={editorApi} mod={mod} sceneId={sceneId} />
         )}
+        {editorApi && mod && canEdit && <StickyNotes api={editorApi} mod={mod} />}
         {editorApi && mod && <Minimap api={editorApi} mod={mod} />}
         {editorApi && (
           <NotesPanel
@@ -785,6 +865,7 @@ export function BoardEditor(props: Props) {
             canComment={canComment}
             open={notesOpen}
             onOpenChange={setNotesOpen}
+            host={notesHost}
             onCount={setNoteCount}
           />
         )}

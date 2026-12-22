@@ -4,7 +4,7 @@
 // pick up changes from other tabs or the AI on focus and every 20 s, and install libraries the
 // catalog sends back with #addLibrary=<url> (downloaded by our server, never by the browser).
 import type { ExcalidrawImperativeAPI, LibraryItems } from "@excalidraw/excalidraw/types";
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 type Api = ExcalidrawImperativeAPI;
 const SAVE_DELAY_MS = 800;
@@ -24,11 +24,16 @@ export function useLibrarySync(api: Api | null) {
   const syncedSig = useRef("");
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pending = useRef<LibraryItems | null>(null);
+  /** the items as the panel shows them, and the library each came from: for the search box */
+  const [items, setItems] = useState<LibraryItems>([]);
+  const [sources, setSources] = useState<Record<string, string>>({});
 
   /** show the server's items without sending them back */
   const apply = useCallback(
-    (items: LibraryItems, v: number) => {
+    (items: LibraryItems, v: number, from?: Record<string, string>) => {
       if (!api) return;
+      setItems(items);
+      if (from) setSources(from);
       baseIds.current = items.map((i) => i.id);
       version.current = v;
       syncedSig.current = sigOf(items);
@@ -69,8 +74,10 @@ export function useLibrarySync(api: Api | null) {
       unchanged?: boolean;
       items?: LibraryItems;
       version: number;
+      sources?: Record<string, string>;
     };
-    if (!body.unchanged && body.items && !pending.current) apply(body.items, body.version);
+    if (!body.unchanged && body.items && !pending.current)
+      apply(body.items, body.version, body.sources);
   }, [apply]);
 
   const install = useCallback(
@@ -100,6 +107,10 @@ export function useLibrarySync(api: Api | null) {
         return;
       }
       apply(body.items, body.version ?? version.current);
+      void fetch("/api/library")
+        .then((r) => (r.ok ? (r.json() as Promise<{ sources?: Record<string, string> }>) : null))
+        .then((b) => b?.sources && setSources(b.sources))
+        .catch(() => {});
       api.setToast({ message: `Added ${body.name}: ${body.added} new items`, duration: 4000 });
       api.updateScene({ appState: { openSidebar: { name: "default", tab: "library" } } as never });
     },
@@ -118,10 +129,18 @@ export function useLibrarySync(api: Api | null) {
       void install(url);
     };
     fetch("/api/library")
-      .then((r) => (r.ok ? (r.json() as Promise<{ items: LibraryItems; version: number }>) : null))
+      .then((r) =>
+        r.ok
+          ? (r.json() as Promise<{
+              items: LibraryItems;
+              version: number;
+              sources?: Record<string, string>;
+            }>)
+          : null,
+      )
       .then((body) => {
         if (gone || !body) return;
-        apply(body.items, body.version);
+        apply(body.items, body.version, body.sources);
         loaded.current = true;
         fromHash();
       })
@@ -141,8 +160,9 @@ export function useLibrarySync(api: Api | null) {
   }, [api, apply, install, refresh, save]);
 
   /** Excalidraw's onLibraryChange: save the panel's items shortly after a change */
-  return useCallback(
+  const onLibraryChange = useCallback(
     (items: LibraryItems) => {
+      setItems(items);
       if (!loaded.current || sigOf(items) === syncedSig.current) return;
       pending.current = items;
       if (timer.current) clearTimeout(timer.current);
@@ -150,4 +170,5 @@ export function useLibrarySync(api: Api | null) {
     },
     [save],
   );
+  return { onLibraryChange, items, sources };
 }

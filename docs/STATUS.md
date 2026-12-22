@@ -1,23 +1,23 @@
 # Sabbora: Status & Remaining Work
 
-Last updated: 2026-12-17
+Last updated: 2026-12-22
 
 Phase 0 and Phase 1 are complete, and all of Phase 2's code has been written (P2.1–P2.7). Following that, the MCP server with personal access tokens (P3.7) and the Helm chart (P4.6) were built in PR #3. What remains for Phase 2 is getting PR #2's CI green and testing Teams on a real tenant.
 
 Commit-by-commit details are in [CHANGELOG](CHANGELOG.md), individual tasks in [phases](phases/README.md), and the rationale for every decision in [decisions](decisions/README.md).
 
-## Pull Requests
+## Pull Requests and releases
 
 | PR | Contents | Status |
 |---|---|---|
-| [#1](https://github.com/taha2samy-3/sabbora/pull/1) `phase-1-editor` | Phase 0 & Phase 1 | ✅ Full CI passing, including e2e |
-| [#2](https://github.com/taha2samy-3/sabbora/pull/2) `phase-2-collab` | Phase 2 (stacked on #1) | ⏳ Last run: 36 of 37 e2e passed; the failing test has been fixed |
-| #3 `phase-3-mcp` | MCP server, tokens, and Helm chart (stacked on #2) | ⏳ First run |
+| #1 `mcp-layout` | MCP spatial awareness, release script | ✅ Merged |
+| #2 `release-as-user` | Releases created under the maintainer's name | ✅ Merged |
+| #3, #4 | AI workspace, delta saves, CAD tools, realtime catch-up | ✅ Merged ([ADR 0042](decisions/0042-ai-workspace-delta-saves-cad.md)) |
+| #5 `fix/review-pr3-pr4` | 17 review fixes | ✅ Merged |
+| #6 `fix/md-editor-blur` | Markdown editor closing at once in dev | ✅ Merged |
+| `feat/mcp-libraries` | Libraries + logos over MCP, one sidebar, library search, sticky notes | ⏳ Open |
 
-PR #2:
-- **e2e:** The last run to reach e2e was on `327d564`. All realtime tests passed; two sharing tests failed and both have since been fixed.
-- **Build:** Subsequent runs failed at build time because `/teams/*` pages were being statically rendered and reading env vars. Fixed in `2785126` and `a44700b`.
-- **Not yet run on CI:** e2e tests for links, Teams, drag-and-drop, and the sharing fixes.
+Releases: v0.1.0, v0.2.0, v0.3.0 (images and Helm chart on GHCR, created with `scripts/release.sh`).
 
 ## What's Done
 
@@ -55,6 +55,9 @@ PR #2:
 | Dark mode (P1.19) | Light / Dark / System from the avatar menu, synced with Excalidraw's built-in theme toggle | [ADR 0037](decisions/0037-dark-mode.md) |
 | Images in Markdown (P1.20) | Board images in Markdown blocks and notes, paste/drop uploads, and MCP `upload_image` returning Markdown | [ADR 0038](decisions/0038-images-in-markdown.md) |
 | MCP space and prompts (P3.7) | Bounds, free spots and boxes in answers, placement beside elements, `add_explanation`, and three workflow prompts | [ADR 0039](decisions/0039-mcp-layout-and-prompts.md) |
+| AI workspace (P3.7, P3.3) | Folders, rules, trash, search and graph, checkpoints, CAD layout tools, templates, SVG, AI queue and pause, delta saves | [ADR 0042](decisions/0042-ai-workspace-delta-saves-cad.md), [ADR 0040](decisions/0040-review-fixes-token-scope-and-saves.md) |
+| Libraries and logos (P3.5) | Per-person library on the server, catalog installs, MCP library tools, Iconify logos, arrow labels | [ADR 0041](decisions/0041-excalidraw-libraries.md) |
+| One sidebar (P3.5) | Search · Library (with search) · Notes, one toggle, sticky notes tool | [plan 0001](plans/0001-sidebar-like-excalidraw.md) |
 
 ## How We Test
 
@@ -82,9 +85,13 @@ PR #2:
 ### MCP & Helm
 - [ ] Get PR #3's CI green.
 - [ ] Test the Helm chart on a local test cluster (kind or k3d), **not** on the machine's current kube context (`do-fra1-prod`).
-- [ ] Cut the first tag (`v0.1.0`) to publish the images and chart to GHCR.
 - [ ] Markdown written via MCP currently waits for someone to open the board to render. Can be rendered server-side later with `apps/worker`.
 - [ ] OAuth for MCP clients instead of copying personal access tokens.
+
+### Plan 0001 (sidebar)
+- [x] Step 1: one sidebar, library search, Notes tab, sticky notes.
+- [ ] Step 2: Comments (threads, replies, mentions, resolve).
+- [ ] Step 3: Presentation (frames as slides).
 
 ### UI
 - [ ] Migrate older views with hand-written classes (`notes-panel`, `markdown-blocks`) to `ui.tsx` over time.
@@ -100,9 +107,9 @@ PR #2:
 | Item | Details | Phase |
 |---|---|---|
 | Auth security review | CSRF, session fixation, and rate limiting on the OIDC callback | P0.10 |
-| Version history | Restore older snapshots of a board | P3.3 |
-| Comments | Comments, mentions, and email notifications | P3.4 |
-| Libraries & templates | Shape libraries, templates, and presentation mode | P3.5 |
+| Version history | Checkpoints exist over MCP (ADR 0042); a UI to browse and restore is missing | P3.3 |
+| Comments | Threads, mentions, notifications: plan 0001 step 2 | P3.4 |
+| Presentation | Frames as slides: plan 0001 step 3 (libraries and templates are done) | P3.5 |
 | Markdown M2, Links L2, Diagrams D2 | Second part of the specs | P3.6 |
 | Worker & server-side thumbnails | `apps/worker` with BullMQ | P1.5 (deferred) |
 | Enterprise | Multiple IdPs, SCIM, admin console, retention, backup | Phase 4 |

@@ -3,6 +3,7 @@ import {
   addItems,
   anchorOf,
   cloneItemForBoard,
+  freeSpot,
   itemBox,
   itemFromElements,
   type LibraryItem,
@@ -177,6 +178,30 @@ describe("board copies", () => {
     expect(out[2]).toMatchObject({ fontSize: 10 });
     expect(anchorOf(out)?.id).toBe(out[0]?.id);
   });
+  it("counts rotated shapes by the area they really cover", () => {
+    const tilted = item("t", [rect("e", 0, 0, { width: 200, height: 40, angle: Math.PI / 2 })]);
+    const b = itemBox(tilted);
+    expect(Math.round(b.width)).toBe(40);
+    expect(Math.round(b.height)).toBe(200);
+    const line = item("l", [
+      {
+        id: "l",
+        type: "line",
+        x: 0,
+        y: 0,
+        width: 200,
+        height: 0,
+        angle: Math.PI / 2,
+        points: [
+          [0, 0],
+          [200, 0],
+        ],
+      },
+    ]);
+    const lb = itemBox(line);
+    expect(Math.round(lb.width)).toBe(0);
+    expect(Math.round(lb.height)).toBe(200);
+  });
   it("makes an item from board elements starting at 0,0", () => {
     const it0 = itemFromElements(
       [rect("a", 300, 200) as never, rect("b", 450, 260) as never],
@@ -185,5 +210,21 @@ describe("board copies", () => {
     expect(itemBox(it0)).toEqual({ x: 0, y: 0, width: 250, height: 110 });
     expect(it0.name).toBe("Pair");
     expect(() => itemFromElements([{ id: "i", type: "image", x: 0, y: 0 } as never])).toThrow();
+  });
+});
+
+describe("freeSpot", () => {
+  it("keeps the spot when it is free and walks out of a crowded one", () => {
+    expect(freeSpot([], 0, 0, 100, 100)).toEqual({ x: 0, y: 0 });
+    const busy = [{ x: -50, y: -50, width: 200, height: 200 }];
+    const p = freeSpot(busy, 0, 0, 100, 100);
+    const overlaps =
+      p.x < 150 + 24 && p.x + 100 + 24 > -50 && p.y < 150 + 24 && p.y + 100 + 24 > -50;
+    expect(overlaps).toBe(false);
+    // deleted elements don't count
+    expect(freeSpot([{ ...busy[0], isDeleted: true } as never], 0, 0, 100, 100)).toEqual({
+      x: 0,
+      y: 0,
+    });
   });
 });

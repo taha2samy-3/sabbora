@@ -1,7 +1,7 @@
 // MCP server (ADR 0034): a personal access token from the account page drives the board over MCP;
 // an open editor shows the result live and renders the Markdown and Mermaid blocks it added.
 import { expect, type Page, test } from "@playwright/test";
-import { loginAs, sql } from "./helpers.ts";
+import { loginAs, openNotes, sql } from "./helpers.ts";
 
 async function newToken(page: Page, name: string, access: "Read and write" | "Read only") {
   await page.goto("/account");
@@ -191,7 +191,7 @@ test("images in Markdown (ADR 0038): board images render in blocks and notes, ou
     )
     .toBe("1");
 
-  await page.getByTestId("notes-button").click();
+  await openNotes(page);
   const note = page.getByTestId("note-card");
   await expect(note.locator("img.md-img")).toHaveAttribute("src", up.path);
   await expect(note.locator(".md-img-blocked")).toHaveText("[image: x]");

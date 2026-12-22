@@ -19,7 +19,8 @@ import { imageMarkdown } from "@sabbora/rich-blocks/images";
 import { markdownToHtml, type TextDirection, toggleTask } from "@sabbora/rich-blocks/markdown";
 import { mathCodes, renderMath } from "@sabbora/rich-blocks/math";
 import { placeDiagram } from "@sabbora/rich-blocks/mermaid";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { uploadBoardImage } from "../../../../lib/board-images.ts";
 import {
   elementIdFromHref,
@@ -46,6 +47,8 @@ type Props = {
   canComment: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** where the list shows: the board sidebar's Notes tab (plan 0001); without it, a floating panel */
+  host?: HTMLElement | null;
   onCount: (n: number) => void;
 };
 type Draft = {
@@ -217,6 +220,7 @@ export function NotesPanel({
   open,
   onOpenChange,
   onCount,
+  host,
 }: Props) {
   const [notes, setNotes] = useState<NoteDto[]>([]);
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -667,6 +671,8 @@ export function NotesPanel({
     </div>
   );
 
+  const portal = (node: ReactNode) => (host ? createPortal(node, host) : node);
+
   return (
     <>
       {/* markers on linked elements */}
@@ -690,261 +696,273 @@ export function NotesPanel({
         ))}
       </div>
 
-      {open && (
-        <aside
-          ref={panelRef}
-          aria-label="Notes"
-          data-testid="notes-panel"
-          className="absolute top-0 right-0 bottom-0 z-20 flex w-[360px] max-w-full flex-col border-l border-stone-200 bg-surface shadow-xl"
-        >
-          <header className="flex items-center gap-2 border-b border-stone-100 px-3 py-2">
-            <h2 className="text-sm font-semibold">Notes</h2>
-            <span className="text-xs text-stone-500">{notes.length}</span>
-            <div className="flex-1" />
-            {canComment && !draft && (
+      {open &&
+        (host === undefined || host) &&
+        portal(
+          <aside
+            ref={panelRef}
+            aria-label="Notes"
+            data-testid="notes-panel"
+            className={
+              host
+                ? "flex h-full min-h-0 flex-col bg-surface"
+                : "absolute top-0 right-0 bottom-0 z-20 flex w-[360px] max-w-full flex-col border-l border-stone-200 bg-surface shadow-xl"
+            }
+          >
+            <header className="flex items-center gap-2 border-b border-stone-100 px-3 py-2">
+              <h2 className="text-sm font-semibold">Notes</h2>
+              <span className="text-xs text-stone-500">{notes.length}</span>
+              <div className="flex-1" />
+              {canComment && !draft && (
+                <button
+                  type="button"
+                  onClick={() => setDraft(newDraft(selected))}
+                  className="rounded bg-[#6965db] px-2 py-1 text-xs text-white hover:bg-[#5753c9]"
+                >
+                  New note{selected.length ? " for selection" : ""}
+                </button>
+              )}
               <button
                 type="button"
-                onClick={() => setDraft(newDraft(selected))}
-                className="rounded bg-[#6965db] px-2 py-1 text-xs text-white hover:bg-[#5753c9]"
+                data-testid="notes-legend-toggle"
+                aria-expanded={!!legendDraft}
+                onClick={() => setLegendDraft(legendDraft ? null : { ...legend })}
+                title="The levels a note can have on this board, and their colors"
+                className="rounded px-2 py-1 text-xs text-stone-600 hover:bg-stone-100"
               >
-                New note{selected.length ? " for selection" : ""}
+                Levels
               </button>
-            )}
-            <button
-              type="button"
-              data-testid="notes-legend-toggle"
-              aria-expanded={!!legendDraft}
-              onClick={() => setLegendDraft(legendDraft ? null : { ...legend })}
-              title="The levels a note can have on this board, and their colors"
-              className="rounded px-2 py-1 text-xs text-stone-600 hover:bg-stone-100"
-            >
-              Levels
-            </button>
-            <button
-              type="button"
-              aria-label="Close notes"
-              onClick={() => onOpenChange(false)}
-              className="rounded px-2 py-1 text-stone-500 hover:bg-stone-100"
-            >
-              ×
-            </button>
-          </header>
-          {error && (
-            <p className="bg-red-50 px-3 py-1.5 text-xs text-red-700" role="alert">
-              {error}
-            </p>
-          )}
-          {legendDraft && (
-            <section
-              data-testid="notes-legend"
-              aria-label="Levels"
-              className="space-y-1 border-b border-stone-100 bg-stone-50 px-3 py-2 text-xs"
-            >
-              <p className="text-[11px] text-stone-500">Levels on this board: rename any of them</p>
-              {NOTE_COLOR_KEYS.map((c) => (
-                <div key={c} className="flex items-center gap-2">
-                  <span
-                    className="h-3.5 w-3.5 shrink-0 rounded-full"
-                    style={{ background: noteColorHex(c) }}
-                  />
-                  <span className="w-14 text-stone-600">{colorName(c)}</span>
-                  {canEdit ? (
-                    <input
-                      dir="auto"
-                      aria-label={`Level name for ${colorName(c)}`}
-                      maxLength={MAX_LEGEND_LENGTH}
-                      value={legendDraft[c] ?? ""}
-                      onChange={(e) => setLegendDraft({ ...legendDraft, [c]: e.target.value })}
-                      onKeyDown={(e) => {
-                        e.stopPropagation();
-                        if (e.key === "Enter") void saveLegend();
-                        if (e.key === "Escape") setLegendDraft(null);
-                      }}
-                      placeholder={DEFAULT_LEGEND[c]}
-                      className="min-w-0 flex-1 rounded border border-stone-200 bg-surface px-2 py-0.5 outline-none focus:border-[#6965db]"
-                    />
-                  ) : (
-                    <span dir="auto" className="text-stone-800">
-                      {legend[c] ?? "—"}
-                    </span>
-                  )}
-                </div>
-              ))}
-              {canEdit && (
-                <div className="flex justify-end gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => setLegendDraft(null)}
-                    className="rounded px-2 py-0.5 text-stone-600 hover:bg-stone-200"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void saveLegend()}
-                    className="rounded bg-[#6965db] px-3 py-0.5 text-white hover:bg-[#5753c9]"
-                  >
-                    Save levels
-                  </button>
-                </div>
-              )}
-            </section>
-          )}
-          {(usedColors.length > 0 || usedLabels.length > 0) && (
-            <div
-              data-testid="notes-filter"
-              className="flex flex-wrap items-center gap-1 border-b border-stone-100 px-3 py-1.5 text-[11px]"
-            >
-              <span className="text-stone-500">Filter</span>
-              {usedColors.map((c) => (
-                <button
-                  key={c}
-                  type="button"
-                  aria-pressed={colorFilter.includes(c)}
-                  aria-label={`Filter level: ${legend[c] ?? colorName(c)}`}
-                  onClick={() => setColorFilter((f) => toggle(f, c))}
-                  className={`flex items-center gap-1 rounded-full border px-1.5 py-0.5 ${colorFilter.includes(c) ? "border-stone-700 bg-stone-100" : "border-stone-200 hover:bg-stone-50"}`}
-                >
-                  <span
-                    className="h-2.5 w-2.5 rounded-full"
-                    style={{ background: noteColorHex(c) }}
-                  />
-                  {legend[c] ?? colorName(c)}
-                </button>
-              ))}
-              {usedLabels.map((l) => (
-                <button
-                  key={l}
-                  type="button"
-                  dir="auto"
-                  aria-pressed={labelFilter.includes(l)}
-                  aria-label={`Filter label: ${l}`}
-                  onClick={() => setLabelFilter((f) => toggle(f, l))}
-                  className={`rounded-full border px-1.5 py-0.5 ${labelFilter.includes(l) ? "border-stone-700 bg-stone-100" : "border-stone-200 hover:bg-stone-50"}`}
-                >
-                  #{l}
-                </button>
-              ))}
-              {(colorFilter.length > 0 || labelFilter.length > 0) && (
+              {!host && (
                 <button
                   type="button"
-                  onClick={() => {
-                    setColorFilter([]);
-                    setLabelFilter([]);
-                  }}
-                  className="ms-auto text-stone-500 underline hover:text-stone-800"
+                  aria-label="Close notes"
+                  onClick={() => onOpenChange(false)}
+                  className="rounded px-2 py-1 text-stone-500 hover:bg-stone-100"
                 >
-                  Clear
+                  ×
                 </button>
               )}
-            </div>
-          )}
-          <div className="flex-1 space-y-2 overflow-y-auto p-3">
-            {draft?.id === "new" && editor(draft)}
-            {ordered.length === 0 && notes.length > 0 && !draft && (
-              <p className="py-8 text-center text-sm text-stone-500">No notes match the filter.</p>
-            )}
-            {notes.length === 0 && !draft && (
-              <p className="py-8 text-center text-sm text-stone-500">
-                No notes yet.
-                {canComment && " Select something on the board, then “New note” to link it."}
+            </header>
+            {error && (
+              <p className="bg-red-50 px-3 py-1.5 text-xs text-red-700" role="alert">
+                {error}
               </p>
             )}
-            {ordered.map((n) =>
-              draft?.id === n.id ? (
-                <div key={n.id}>{editor(draft)}</div>
-              ) : (
-                <article
-                  key={n.id}
-                  ref={(el) => {
-                    if (el) cardRefs.current.set(n.id, el);
-                    else cardRefs.current.delete(n.id);
-                  }}
-                  data-testid="note-card"
-                  data-color={n.color ?? "default"}
-                  style={{ borderInlineStartColor: noteColorHex(n.color) }}
-                  className={`rounded-lg border border-s-4 p-3 ${
-                    focus === n.id || linkedToSelection(n)
-                      ? "border-[#6965db] ring-2 ring-[#6965db]/15"
-                      : "border-stone-200"
-                  }`}
-                >
-                  {(n.color || n.labels.length > 0) && (
-                    <div className="mb-1.5 flex flex-wrap items-center gap-1 text-[11px]">
-                      {n.color && (
-                        <span
-                          className="font-medium"
-                          style={{ color: noteColorHex(n.color) }}
-                          data-testid="note-meaning"
-                        >
-                          {legend[n.color] ?? colorName(n.color)}
-                        </span>
-                      )}
-                      {n.labels.map((l) => (
-                        <button
-                          key={l}
-                          type="button"
-                          dir="auto"
-                          data-testid="note-label"
-                          title="Show notes with this label"
-                          onClick={() => setLabelFilter((f) => (f.includes(l) ? f : [...f, l]))}
-                          className={`rounded-full px-1.5 py-0.5 ${labelFilter.some((x) => x.toLowerCase() === l.toLowerCase()) ? "bg-stone-800 text-stone-50" : "bg-stone-100 text-stone-700 hover:bg-stone-200"}`}
-                        >
-                          #{l}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                  <NoteBody
-                    className="note-md text-sm"
-                    dir={n.dir === "auto" ? undefined : n.dir}
-                    html={n.body.trim() ? noteHtml(n.body, n.dir) : "<p><em>Empty note</em></p>"}
-                    onTask={canEdit || n.mine ? (i) => void toggleNoteTask(n, i) : undefined}
-                  />
-                  {n.elementIds.length > 0 && (
-                    <div className="mt-2 flex flex-wrap gap-1">
-                      {n.elementIds.map((id) => chip(id))}
-                    </div>
-                  )}
-                  <footer className="mt-2 flex items-center gap-2 text-[11px] text-stone-500">
-                    <span className="truncate">
-                      {n.updatedBy ?? n.createdBy ?? "Someone"} · {ago(n.updatedAt)}
-                    </span>
-                    <div className="flex-1" />
-                    {(canEdit || n.mine) && (
-                      <>
-                        {selected.some((id) => !n.elementIds.includes(id)) && (
+            {legendDraft && (
+              <section
+                data-testid="notes-legend"
+                aria-label="Levels"
+                className="space-y-1 border-b border-stone-100 bg-stone-50 px-3 py-2 text-xs"
+              >
+                <p className="text-[11px] text-stone-500">
+                  Levels on this board: rename any of them
+                </p>
+                {NOTE_COLOR_KEYS.map((c) => (
+                  <div key={c} className="flex items-center gap-2">
+                    <span
+                      className="h-3.5 w-3.5 shrink-0 rounded-full"
+                      style={{ background: noteColorHex(c) }}
+                    />
+                    <span className="w-14 text-stone-600">{colorName(c)}</span>
+                    {canEdit ? (
+                      <input
+                        dir="auto"
+                        aria-label={`Level name for ${colorName(c)}`}
+                        maxLength={MAX_LEGEND_LENGTH}
+                        value={legendDraft[c] ?? ""}
+                        onChange={(e) => setLegendDraft({ ...legendDraft, [c]: e.target.value })}
+                        onKeyDown={(e) => {
+                          e.stopPropagation();
+                          if (e.key === "Enter") void saveLegend();
+                          if (e.key === "Escape") setLegendDraft(null);
+                        }}
+                        placeholder={DEFAULT_LEGEND[c]}
+                        className="min-w-0 flex-1 rounded border border-stone-200 bg-surface px-2 py-0.5 outline-none focus:border-[#6965db]"
+                      />
+                    ) : (
+                      <span dir="auto" className="text-stone-800">
+                        {legend[c] ?? "—"}
+                      </span>
+                    )}
+                  </div>
+                ))}
+                {canEdit && (
+                  <div className="flex justify-end gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setLegendDraft(null)}
+                      className="rounded px-2 py-0.5 text-stone-600 hover:bg-stone-200"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void saveLegend()}
+                      className="rounded bg-[#6965db] px-3 py-0.5 text-white hover:bg-[#5753c9]"
+                    >
+                      Save levels
+                    </button>
+                  </div>
+                )}
+              </section>
+            )}
+            {(usedColors.length > 0 || usedLabels.length > 0) && (
+              <div
+                data-testid="notes-filter"
+                className="flex flex-wrap items-center gap-1 border-b border-stone-100 px-3 py-1.5 text-[11px]"
+              >
+                <span className="text-stone-500">Filter</span>
+                {usedColors.map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    aria-pressed={colorFilter.includes(c)}
+                    aria-label={`Filter level: ${legend[c] ?? colorName(c)}`}
+                    onClick={() => setColorFilter((f) => toggle(f, c))}
+                    className={`flex items-center gap-1 rounded-full border px-1.5 py-0.5 ${colorFilter.includes(c) ? "border-stone-700 bg-stone-100" : "border-stone-200 hover:bg-stone-50"}`}
+                  >
+                    <span
+                      className="h-2.5 w-2.5 rounded-full"
+                      style={{ background: noteColorHex(c) }}
+                    />
+                    {legend[c] ?? colorName(c)}
+                  </button>
+                ))}
+                {usedLabels.map((l) => (
+                  <button
+                    key={l}
+                    type="button"
+                    dir="auto"
+                    aria-pressed={labelFilter.includes(l)}
+                    aria-label={`Filter label: ${l}`}
+                    onClick={() => setLabelFilter((f) => toggle(f, l))}
+                    className={`rounded-full border px-1.5 py-0.5 ${labelFilter.includes(l) ? "border-stone-700 bg-stone-100" : "border-stone-200 hover:bg-stone-50"}`}
+                  >
+                    #{l}
+                  </button>
+                ))}
+                {(colorFilter.length > 0 || labelFilter.length > 0) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setColorFilter([]);
+                      setLabelFilter([]);
+                    }}
+                    className="ms-auto text-stone-500 underline hover:text-stone-800"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+            )}
+            <div className="flex-1 space-y-2 overflow-y-auto p-3">
+              {draft?.id === "new" && editor(draft)}
+              {ordered.length === 0 && notes.length > 0 && !draft && (
+                <p className="py-8 text-center text-sm text-stone-500">
+                  No notes match the filter.
+                </p>
+              )}
+              {notes.length === 0 && !draft && (
+                <p className="py-8 text-center text-sm text-stone-500">
+                  No notes yet.
+                  {canComment && " Select something on the board, then “New note” to link it."}
+                </p>
+              )}
+              {ordered.map((n) =>
+                draft?.id === n.id ? (
+                  <div key={n.id}>{editor(draft)}</div>
+                ) : (
+                  <article
+                    key={n.id}
+                    ref={(el) => {
+                      if (el) cardRefs.current.set(n.id, el);
+                      else cardRefs.current.delete(n.id);
+                    }}
+                    data-testid="note-card"
+                    data-color={n.color ?? "default"}
+                    style={{ borderInlineStartColor: noteColorHex(n.color) }}
+                    className={`rounded-lg border border-s-4 p-3 ${
+                      focus === n.id || linkedToSelection(n)
+                        ? "border-[#6965db] ring-2 ring-[#6965db]/15"
+                        : "border-stone-200"
+                    }`}
+                  >
+                    {(n.color || n.labels.length > 0) && (
+                      <div className="mb-1.5 flex flex-wrap items-center gap-1 text-[11px]">
+                        {n.color && (
+                          <span
+                            className="font-medium"
+                            style={{ color: noteColorHex(n.color) }}
+                            data-testid="note-meaning"
+                          >
+                            {legend[n.color] ?? colorName(n.color)}
+                          </span>
+                        )}
+                        {n.labels.map((l) => (
+                          <button
+                            key={l}
+                            type="button"
+                            dir="auto"
+                            data-testid="note-label"
+                            title="Show notes with this label"
+                            onClick={() => setLabelFilter((f) => (f.includes(l) ? f : [...f, l]))}
+                            className={`rounded-full px-1.5 py-0.5 ${labelFilter.some((x) => x.toLowerCase() === l.toLowerCase()) ? "bg-stone-800 text-stone-50" : "bg-stone-100 text-stone-700 hover:bg-stone-200"}`}
+                          >
+                            #{l}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    <NoteBody
+                      className="note-md text-sm"
+                      dir={n.dir === "auto" ? undefined : n.dir}
+                      html={n.body.trim() ? noteHtml(n.body, n.dir) : "<p><em>Empty note</em></p>"}
+                      onTask={canEdit || n.mine ? (i) => void toggleNoteTask(n, i) : undefined}
+                    />
+                    {n.elementIds.length > 0 && (
+                      <div className="mt-2 flex flex-wrap gap-1">
+                        {n.elementIds.map((id) => chip(id))}
+                      </div>
+                    )}
+                    <footer className="mt-2 flex items-center gap-2 text-[11px] text-stone-500">
+                      <span className="truncate">
+                        {n.updatedBy ?? n.createdBy ?? "Someone"} · {ago(n.updatedAt)}
+                      </span>
+                      <div className="flex-1" />
+                      {(canEdit || n.mine) && (
+                        <>
+                          {selected.some((id) => !n.elementIds.includes(id)) && (
+                            <button
+                              type="button"
+                              onClick={() => void linkSelection(n)}
+                              className="hover:text-stone-800"
+                            >
+                              Link selection
+                            </button>
+                          )}
                           <button
                             type="button"
-                            onClick={() => void linkSelection(n)}
+                            onClick={() => setDraft(draftOf(n))}
                             className="hover:text-stone-800"
                           >
-                            Link selection
+                            Edit
                           </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => setDraft(draftOf(n))}
-                          className="hover:text-stone-800"
-                        >
-                          Edit
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void remove(n)}
-                          className="hover:text-red-700"
-                        >
-                          Delete
-                        </button>
-                      </>
-                    )}
-                  </footer>
-                </article>
-              ),
-            )}
-          </div>
-        </aside>
-      )}
+                          <button
+                            type="button"
+                            onClick={() => void remove(n)}
+                            className="hover:text-red-700"
+                          >
+                            Delete
+                          </button>
+                        </>
+                      )}
+                    </footer>
+                  </article>
+                ),
+              )}
+            </div>
+          </aside>,
+        )}
     </>
   );
 }

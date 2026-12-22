@@ -152,6 +152,36 @@ export async function fetchAllowedJson(url: string, hosts = allowedHosts()): Pro
   }
 }
 
+const PREVIEW_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
+const MAX_PREVIEW_BYTES = 2 * 1024 * 1024;
+
+/** a catalog preview picture (png, jpeg or webp only), fetched like library files */
+export async function fetchCatalogPreview(catalogId: string) {
+  const entry = (await getCatalog()).find((e) => e.id === catalogId);
+  const url = catalogPreviewUrl(entry?.preview);
+  if (!url) throw new HttpError(404, "no preview");
+  const res = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(15_000) }).catch(
+    () => null,
+  );
+  if (!res?.ok || !res.body) throw new HttpError(502, "preview unavailable");
+  const type = (res.headers.get("content-type") ?? "").split(";")[0]?.trim() ?? "";
+  if (!PREVIEW_TYPES.has(type)) throw new HttpError(415, "not a picture");
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > MAX_PREVIEW_BYTES) {
+      await reader.cancel();
+      throw new HttpError(413, "preview too big");
+    }
+    chunks.push(value);
+  }
+  return { bytes: Buffer.concat(chunks), type };
+}
+
 let catalogCache: { at: number; url: string; entries: CatalogEntry[] } | null = null;
 const CATALOG_TTL_MS = 60 * 60 * 1000;
 

@@ -177,17 +177,37 @@ export function itemBox(item: LibraryItem) {
     const y = Number(e.y);
     const pts = Array.isArray(e.points) ? (e.points as [number, number][]) : null;
     if (pts?.length) {
+      // lines rotate around the middle of their points (how Excalidraw draws them)
+      const a = Number(e.angle ?? 0);
+      const xs = pts.map((p) => p[0]);
+      const ys = pts.map((p) => p[1]);
+      const cx = x + (Math.min(...xs) + Math.max(...xs)) / 2;
+      const cy = y + (Math.min(...ys) + Math.max(...ys)) / 2;
+      const cos = Math.cos(a);
+      const sin = Math.sin(a);
       for (const [px, py] of pts) {
-        x0 = Math.min(x0, x + px);
-        y0 = Math.min(y0, y + py);
-        x1 = Math.max(x1, x + px);
-        y1 = Math.max(y1, y + py);
+        const dx = x + px - cx;
+        const dy = y + py - cy;
+        const rx = cx + dx * cos - dy * sin;
+        const ry = cy + dx * sin + dy * cos;
+        x0 = Math.min(x0, rx);
+        y0 = Math.min(y0, ry);
+        x1 = Math.max(x1, rx);
+        y1 = Math.max(y1, ry);
       }
     } else {
-      x0 = Math.min(x0, x);
-      y0 = Math.min(y0, y);
-      x1 = Math.max(x1, x + Number(e.width ?? 0));
-      y1 = Math.max(y1, y + Number(e.height ?? 0));
+      // rotated shapes (e.g. a logo's tilted ellipses) cover more than their own box
+      const w = Number(e.width ?? 0);
+      const h = Number(e.height ?? 0);
+      const a = Number(e.angle ?? 0);
+      const cx = x + w / 2;
+      const cy = y + h / 2;
+      const hw = (Math.abs(w * Math.cos(a)) + Math.abs(h * Math.sin(a))) / 2;
+      const hh = (Math.abs(w * Math.sin(a)) + Math.abs(h * Math.cos(a))) / 2;
+      x0 = Math.min(x0, cx - hw);
+      y0 = Math.min(y0, cy - hh);
+      x1 = Math.max(x1, cx + hw);
+      y1 = Math.max(y1, cy + hh);
     }
   }
   if (!Number.isFinite(x0)) return { x: 0, y: 0, width: 0, height: 0 };
@@ -340,4 +360,51 @@ export function anchorOf(elements: LibElement[]): LibElement | undefined {
   const shapes = elements.filter((e) => !["text", "arrow", "line", "freedraw"].includes(e.type));
   const pool = shapes.length ? shapes : elements;
   return [...pool].sort((a, b) => area(b) - area(a))[0];
+}
+
+const GAP = 24;
+
+type Box = { x: number; y: number; width: number; height: number };
+/** the nearest place to x,y (walking out in rings) where a w×h box overlaps nothing */
+export function freeSpot(
+  elements: readonly { x: number; y: number; width: number; height: number; isDeleted?: boolean }[],
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+): { x: number; y: number } {
+  const boxes: Box[] = elements
+    .filter((e) => !e.isDeleted)
+    .map((e) => ({
+      x: Math.min(e.x, e.x + e.width),
+      y: Math.min(e.y, e.y + e.height),
+      width: Math.abs(e.width),
+      height: Math.abs(e.height),
+    }));
+  const clear = (px: number, py: number) =>
+    boxes.every(
+      (b) =>
+        px + w + GAP <= b.x ||
+        b.x + b.width + GAP <= px ||
+        py + h + GAP <= b.y ||
+        b.y + b.height + GAP <= py,
+    );
+  if (clear(x, y)) return { x, y };
+  const step = Math.max(40, Math.min(w, h) / 2);
+  for (let ring = 1; ring <= 40; ring++) {
+    const d = ring * step;
+    // nearest first: the four sides of the ring, then its corners
+    const tries: [number, number][] = [];
+    for (let t = -ring; t <= ring; t++) {
+      tries.push(
+        [x + t * step, y - d],
+        [x + t * step, y + d],
+        [x - d, y + t * step],
+        [x + d, y + t * step],
+      );
+    }
+    tries.sort((a, b) => Math.hypot(a[0] - x, a[1] - y) - Math.hypot(b[0] - x, b[1] - y));
+    for (const [px, py] of tries) if (clear(px, py)) return { x: px, y: py };
+  }
+  return { x, y };
 }

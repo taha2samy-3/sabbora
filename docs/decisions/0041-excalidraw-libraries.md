@@ -38,6 +38,25 @@
     - Each copy is grouped and answers `anchor_id` (its biggest shape) for `add_shapes` arrows (`from_id`/`to_id`).
   - Read tools work with read tokens; the others need write. The library is personal, so token board/space limits don't apply to it, but placing on a board still goes through `openBoard` and its limits.
 
+## Icons and logos (added with the k8s demo)
+- **The problem:** libraries don't name everything. The catalog has no named RabbitMQ or PostgreSQL items, and some library files have no item names at all.
+- **The source:** the server can search an Iconify API (`ICON_SOURCE_URL`, default `https://api.iconify.design`; empty = off, or a self-hosted Iconify):
+  - It covers 200,000+ icons, including official tech logos, with each set's license (mostly CC0 or MIT).
+  - Downloads use no redirects, a 15 s timeout and a 512 KB cap per SVG.
+  - Every SVG goes through the usual board image checks (`storeImage`: SVG sanitizer, sniffed type) before it becomes a board file.
+- **MCP tools:**
+  - `search_icons` ranks colored logo sets first (`logos:`, `devicon:`, `skill-icons:`), the plain mark before the wordmark (`x-icon` before `x` in `logos:`), and exact names first.
+  - `place_icons` places them like `place_library_items`: x/y, `at`, a size and a caption, grouped, returning `anchor_id`.
+- **Arrow text:** `add_shapes` arrows take `text`. It is bound to the arrow (it moves with it) and ordered after the arrow, as Excalidraw's index rules require.
+- **The order the AI follows** (server instructions, plus the `draw_architecture` and new `draw_with_icons` prompts):
+  1. A library item whose name matches.
+  2. A catalog library that names it.
+  3. An official logo from `search_icons`.
+  4. A plain labelled shape.
+
+  The answer says which pictures came from where.
+- **Sizes of rotated elements:** an item's size now takes `angle` into account, for shapes and for lines rotated around the middle of their points. Without that, a logo with tilted ellipses (React) measured too small and its caption landed on it.
+
 ## Alternatives
 - **`useHandleLibrary` with a persistence adapter:** it downloads `#addLibrary` URLs in the browser, which breaks air-gapped installs and the CSP. Handling the hash ourselves keeps the download on the server.
 - **Shared team libraries:** useful later (a `space_libraries` table with the same shape). Personal libraries come first.
@@ -45,5 +64,6 @@
 
 ## Consequences
 - Libraries survive reloads, follow the person, and are part of what the AI can draw with.
-- Settings: `LIBRARY_CATALOG_URL` and `LIBRARY_ALLOWED_HOSTS` (Helm: `policy.libraryCatalogUrl`, `policy.libraryAllowedHosts`).
-- Tests: `library-core.test.ts` (parsing, safety, merging, search, cloning, scaling) and the "libraries over MCP" e2e test.
+- Settings: `LIBRARY_CATALOG_URL`, `LIBRARY_ALLOWED_HOSTS` and `ICON_SOURCE_URL` (Helm: `policy.libraryCatalogUrl`, `policy.libraryAllowedHosts`, `policy.iconSourceUrl`).
+- Library search inside the editor and a single sidebar like the original Excalidraw: see [plan 0001](../plans/0001-sidebar-like-excalidraw.md).
+- Tests: `library-core.test.ts` (parsing, safety, merging, search, cloning, scaling, rotation), `icons-core.test.ts` (ranking, names) and the "libraries over MCP" e2e test.
