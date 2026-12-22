@@ -27,6 +27,7 @@ import {
   elementLinkMarkdown,
   linkedElementIds,
 } from "../../../../lib/board-links.ts";
+import { freeSpot } from "../../../../lib/library-core.ts";
 import {
   DEFAULT_LEGEND,
   MAX_LEGEND_LENGTH,
@@ -37,10 +38,27 @@ import {
   parseLabels,
 } from "../../../../lib/note-style.ts";
 import type { NoteDto } from "../../../../lib/notes.ts";
+import { fillOf, levelOfFill, markdownToPlain } from "../../../../lib/sticky-core.ts";
 import { goToElement, insertAtCaret, elementLabel as label, pickElement } from "../board-links.ts";
+import {
+  fitStickyText,
+  isSticky,
+  OPEN_NOTE_EVENT,
+  STICKY_SIZE,
+  stickyElements,
+  stickyNoteId,
+  stickyText,
+} from "../sticky-notes.tsx";
+
+type ExcalidrawModule = typeof import("@excalidraw/excalidraw");
+type El = ReturnType<ExcalidrawImperativeAPI["getSceneElements"]>[number];
+/** a sticky note on the board, as the Notes tab lists it */
+type Sticky = { id: string; text: string; color: NoteColor | null; noteId: string | null };
 
 type Props = {
   api: ExcalidrawImperativeAPI;
+  /** Excalidraw's module: sticky notes are made and updated with it */
+  mod?: ExcalidrawModule | null;
   sceneId: string;
   canEdit: boolean;
   /** commenters write notes and change their own (spec 04 §5.2) */
@@ -221,6 +239,7 @@ export function NotesPanel({
   onOpenChange,
   onCount,
   host,
+  mod,
 }: Props) {
   const [notes, setNotes] = useState<NoteDto[]>([]);
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -383,6 +402,188 @@ export function NotesPanel({
     [onOpenChange],
   );
 
+  // ── sticky notes: the same notes, seen on the board (plan 0001) ──
+  const [stickies, setStickies] = useState<Sticky[]>([]);
+  useEffect(() => {
+    let last = "";
+    const sync = () => {
+      const all = api.getSceneElements() as El[];
+      const rects = all.filter((e) => isSticky(e));
+      let sig = "";
+      for (const r of rects) sig += `${r.id}:${r.version}:${r.backgroundColor}|`;
+      for (const e of all) if (e.type === "text" && e.containerId) sig += `${e.version},`;
+      if (sig === last) return;
+      last = sig;
+      setStickies(
+        rects.map((r) => ({
+          id: r.id,
+          text: stickyText(all, r),
+          color: levelOfFill(r.backgroundColor),
+          noteId: stickyNoteId(r),
+        })),
+      );
+    };
+    sync();
+    return api.onChange(sync);
+  }, [api]);
+  const stickyOf = (noteId: string) => stickies.find((x) => x.noteId === noteId);
+
+  /** rewrite the sticky pinned from a note: its text and its level color */
+  const syncSticky = (note: NoteDto) => {
+    if (!mod || !canEdit) return;
+    const all = api.getSceneElementsIncludingDeleted() as El[];
+    const rect = all.find((e) => !e.isDeleted && isSticky(e) && stickyNoteId(e) === note.id);
+    if (!rect) return;
+    const text = markdownToPlain(note.body) || " ";
+    const fill = fillOf(note.color);
+    const label = all.find((e) => e.type === "text" && e.containerId === rect.id && !e.isDeleted);
+    if (stickyText(all, rect) === text && rect.backgroundColor === fill) return;
+    const family =
+      (label as unknown as { fontFamily?: number } | undefined)?.fontFamily ??
+      api.getAppState().currentItemFontFamily;
+    const fit = fitStickyText(mod, text, family);
+    let next: El[];
+    if (label) {
+      next = all.map((e) =>
+        e.id === rect.id
+          ? mod.newElementWith(e, { backgroundColor: fill } as never)
+          : e.id === label.id
+            ? mod.newElementWith(e, {
+                text: fit.text,
+                originalText: text,
+                fontSize: fit.size,
+                lineHeight: 1.25,
+                textAlign: "center",
+                verticalAlign: "middle",
+                // the size of the wrapped text, centered in the sticky (Excalidraw draws text
+                // only inside its own box, so a stale height would cut lines off)
+                width: fit.width,
+                height: fit.height,
+                x: rect.x + (rect.width - fit.width) / 2,
+                y: rect.y + (rect.height - fit.height) / 2,
+              } as never)
+            : e,
+      );
+    } else {
+      // the sticky has no text yet: make one bound to it
+      const [made] = mod.convertToExcalidrawElements([
+        {
+          type: "text",
+          x: rect.x,
+          y: rect.y,
+          text: fit.text,
+          fontSize: fit.size,
+          fontFamily: family,
+          containerId: rect.id,
+          textAlign: "center",
+          verticalAlign: "middle",
+          groupIds: rect.groupIds,
+        },
+      ] as never) as El[];
+      if (!made) return;
+      next = [
+        ...all.map((e) =>
+          e.id === rect.id
+            ? mod.newElementWith(e, {
+                backgroundColor: fill,
+                boundElements: [...(e.boundElements ?? []), { id: made.id, type: "text" }],
+              } as never)
+            : e,
+        ),
+        made,
+      ];
+    }
+    api.updateScene({
+      // restore gives a new bound text a valid index after its sticky
+      elements: label ? next : mod.restoreElements(next as never, null),
+      captureUpdate: mod.CaptureUpdateAction.IMMEDIATELY,
+    });
+  };
+
+  /** "Pin on board": a sticky that shows this note, near the middle of the view */
+  const pinOnBoard = async (n: NoteDto) => {
+    if (!mod || !canEdit) return;
+    const st = api.getAppState();
+    const cx = -st.scrollX + st.width / 2 / st.zoom.value;
+    const cy = -st.scrollY + st.height / 2 / st.zoom.value;
+    const spot = freeSpot(
+      api.getSceneElements(),
+      cx - STICKY_SIZE / 2,
+      cy - STICKY_SIZE / 2,
+      STICKY_SIZE,
+      STICKY_SIZE,
+    );
+    const fit = fitStickyText(mod, markdownToPlain(n.body) || " ", st.currentItemFontFamily);
+    const added = stickyElements(mod, spot, {
+      fill: fillOf(n.color),
+      date: new Date(n.updatedAt).toLocaleDateString("en-GB", { day: "numeric", month: "short" }),
+      fontFamily: st.currentItemFontFamily,
+      text: fit.text,
+      fontSize: fit.size,
+      noteId: n.id,
+    });
+    const rect = added[0];
+    if (!rect) return;
+    api.updateScene({
+      elements: mod.restoreElements(
+        [...api.getSceneElementsIncludingDeleted(), ...added] as never,
+        null,
+        { refreshDimensions: true },
+      ),
+      captureUpdate: mod.CaptureUpdateAction.IMMEDIATELY,
+    });
+    // linked like any element: the note's marker sits on its sticky
+    try {
+      const { note } = await call<{ note: NoteDto }>(`${base}/${n.id}`, "PATCH", {
+        elementIds: [...new Set([...n.elementIds, rect.id])],
+      });
+      setNotes((ns) => ns.map((x) => (x.id === note.id ? note : x)));
+    } catch (e) {
+      setError((e as Error).message);
+    }
+    goToElement(api, rect.id);
+  };
+
+  /** "Make it a note": a full note (Markdown, levels, links) that the sticky then shows */
+  const makeNote = async (st: Sticky) => {
+    if (!mod) return;
+    try {
+      const { note } = await call<{ note: NoteDto }>(base, "POST", {
+        body: st.text,
+        color: st.color,
+        elementIds: [st.id],
+      });
+      setNotes((ns) => [...ns, note]);
+      if (canEdit)
+        api.updateScene({
+          elements: api.getSceneElementsIncludingDeleted().map((e) => {
+            if (e.id !== st.id) return e;
+            const cd = (e.customData ?? {}) as { sabbora?: Record<string, unknown> };
+            return mod.newElementWith(e, {
+              customData: { ...cd, sabbora: { ...(cd.sabbora ?? {}), noteId: note.id } },
+            } as never);
+          }),
+          captureUpdate: mod.CaptureUpdateAction.IMMEDIATELY,
+        });
+      showNote(note.id);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+
+  // double-clicking a linked sticky opens its note
+  useEffect(() => {
+    const onOpen = (e: Event) => {
+      const id = (e as CustomEvent<{ noteId?: string }>).detail?.noteId;
+      const n = notes.find((x) => x.id === id);
+      if (!n) return;
+      showNote(n.id);
+      if (canEdit || n.mine) setDraft(draftOf(n));
+    };
+    window.addEventListener(OPEN_NOTE_EVENT, onOpen);
+    return () => window.removeEventListener(OPEN_NOTE_EVENT, onOpen);
+  }, [notes, showNote, canEdit]);
+
   const save = async () => {
     if (!draft) return;
     setError(null);
@@ -402,6 +603,7 @@ export function NotesPanel({
       } else {
         const { note } = await call<{ note: NoteDto }>(`${base}/${draft.id}`, "PATCH", payload);
         setNotes((ns) => ns.map((n) => (n.id === note.id ? note : n)));
+        syncSticky(note);
       }
       setDraft(null);
     } catch (e) {
@@ -417,6 +619,7 @@ export function NotesPanel({
     try {
       const { note } = await call<{ note: NoteDto }>(`${base}/${n.id}`, "PATCH", { body });
       setNotes((ns) => ns.map((x) => (x.id === note.id ? note : x)));
+      syncSticky(note);
     } catch (e) {
       setNotes((ns) => ns.map((x) => (x.id === n.id ? { ...x, body: n.body } : x)));
       setError((e as Error).message);
@@ -440,6 +643,18 @@ export function NotesPanel({
     try {
       await call(`${base}/${n.id}`, "DELETE");
       setNotes((ns) => ns.filter((x) => x.id !== n.id));
+      // its sticky stays on the board as a plain sticky
+      if (mod && canEdit && stickyOf(n.id))
+        api.updateScene({
+          elements: api.getSceneElementsIncludingDeleted().map((e) => {
+            if (stickyNoteId(e) !== n.id) return e;
+            const cd = (e.customData ?? {}) as { sabbora?: Record<string, unknown> };
+            return mod.newElementWith(e, {
+              customData: { ...cd, sabbora: { ...(cd.sabbora ?? {}), noteId: null } },
+            } as never);
+          }),
+          captureUpdate: mod.CaptureUpdateAction.IMMEDIATELY,
+        });
     } catch (e) {
       setError((e as Error).message);
     }
@@ -485,6 +700,13 @@ export function NotesPanel({
       )
       .sort((a, b) => Number(hits(b)) - Number(hits(a)));
   }, [notes, selected, colorFilter, labelFilter]);
+  // stickies not pinned from a note, through the same color filter
+  const loose = stickies.filter(
+    (st) =>
+      (!st.noteId || !notes.some((n) => n.id === st.noteId)) &&
+      (!colorFilter.length || colorFilter.includes(st.color ?? "none")) &&
+      !labelFilter.length,
+  );
   const linkedToSelection = (n: NoteDto) => n.elementIds.some((id) => selected.includes(id));
 
   const chip = (id: string, onRemove?: () => void) => {
@@ -948,6 +1170,29 @@ export function NotesPanel({
                               Link selection
                             </button>
                           )}
+                          {stickyOf(n.id) ? (
+                            <button
+                              type="button"
+                              data-testid="note-on-board"
+                              title="This note is pinned on the board as a sticky"
+                              onClick={() => goToElement(api, stickyOf(n.id)?.id ?? "")}
+                              className="hover:text-stone-800"
+                            >
+                              On board
+                            </button>
+                          ) : (
+                            canEdit &&
+                            mod && (
+                              <button
+                                type="button"
+                                data-testid="note-pin"
+                                onClick={() => void pinOnBoard(n)}
+                                className="hover:text-stone-800"
+                              >
+                                Pin on board
+                              </button>
+                            )
+                          )}
                           <button
                             type="button"
                             onClick={() => setDraft(draftOf(n))}
@@ -967,6 +1212,57 @@ export function NotesPanel({
                     </footer>
                   </article>
                 ),
+              )}
+              {loose.length > 0 && (
+                <section
+                  aria-label="Sticky notes on the board"
+                  data-testid="notes-stickies"
+                  className="space-y-2 pt-2"
+                >
+                  <h3 className="text-[11px] font-semibold tracking-wide text-stone-500 uppercase">
+                    On the board · {loose.length}
+                  </h3>
+                  {loose.map((st) => (
+                    <article
+                      key={st.id}
+                      data-testid="sticky-card"
+                      className="rounded-lg border border-stone-200 p-2.5"
+                      style={{ background: `${fillOf(st.color)}66` }}
+                    >
+                      {st.color && (
+                        <p
+                          className="mb-1 text-[11px] font-medium"
+                          style={{ color: noteColorHex(st.color) }}
+                        >
+                          {legend[st.color] ?? colorName(st.color)}
+                        </p>
+                      )}
+                      <p dir="auto" className="line-clamp-4 text-sm whitespace-pre-wrap">
+                        {st.text.trim() || <em className="text-stone-400">Empty sticky</em>}
+                      </p>
+                      <footer className="mt-1.5 flex justify-end gap-2 text-[11px] text-stone-500">
+                        <button
+                          type="button"
+                          onClick={() => goToElement(api, st.id)}
+                          className="hover:text-stone-800"
+                        >
+                          Show
+                        </button>
+                        {canComment && mod && (
+                          <button
+                            type="button"
+                            data-testid="sticky-make-note"
+                            title="A full note (Markdown, levels, links) that this sticky shows"
+                            onClick={() => void makeNote(st)}
+                            className="hover:text-stone-800"
+                          >
+                            Make it a note
+                          </button>
+                        )}
+                      </footer>
+                    </article>
+                  ))}
+                </section>
               )}
             </div>
           </aside>,

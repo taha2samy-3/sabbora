@@ -110,6 +110,10 @@ The board should feel like the original Excalidraw:
 - A toolbar tool (N, after Markdown) like the original's: a click drops a 200×200 yellow note with the date in its corner and starts typing.
 - It's plain Excalidraw underneath: a filled rectangle with bound text, grouped with the date text (`customData.sabbora.kind = "sticky"`).
 - Double-click types in it straight away, where Excalidraw would first enter the group.
+- **Linked to notes** ([ADR 0043](../decisions/0043-comments-and-presentation.md)):
+  - Colors are levels.
+  - The Notes tab lists stickies.
+  - "Make it a note" and "Pin on board" link a sticky and a note, and the note's text is shown on the sticky.
 
 ## 6. Step 4 (optional): library extras
 - "Get libraries" inside the Library tab: the public catalog through our server (`/api/library/catalog`), with an "Add" button.

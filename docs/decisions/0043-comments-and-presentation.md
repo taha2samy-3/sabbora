@@ -60,6 +60,24 @@
 - **MCP:** `list_slides` and `reorder_slides`, plus a new prompt, `make_presentation`.
 - **Not yet:** "Follow me", where viewers follow the presenter's slide over realtime.
 
+### Notes and sticky notes: one kind of note, two views
+- **Colors are levels.**
+  - A sticky's background is its note level, using Excalidraw's own light swatches (`lib/sticky-core.ts`).
+  - Changing the background in Excalidraw's palette changes the level.
+  - The default light yellow means "no level"; Warning is a darker yellow.
+- **On the board.** The Notes tab lists the stickies in an "On the board" section that follows the same color filter.
+- **"Make it a note"** turns a sticky into a full note (Markdown, levels, links). The sticky is linked to the note (`customData.sabbora.noteId`, and the note links the sticky), so the note's marker sits on it.
+- **"Pin on board"** turns a note into a sticky in a free spot near the middle of the view.
+- **The note is what you edit.**
+  - Saving the note rewrites the linked sticky: plain text and its level color.
+  - We wrap the text and shrink the font to fit, because Excalidraw only wraps text a person types.
+  - Double-clicking a linked sticky opens its note.
+- **Deleting the note** keeps its sticky as a plain one.
+- **Why not one storage:**
+  - Notes need only comment rights and stay out of the drawing.
+  - Stickies are part of the drawing (export, undo) and need edit rights.
+  - The link gives each the other's strengths without losing either.
+
 ## Consequences
 - Review can happen on the board itself, and the AI can take part.
 - Comments live outside the scene JSON, like notes: they don't slow saves and they survive a restore of an older version.

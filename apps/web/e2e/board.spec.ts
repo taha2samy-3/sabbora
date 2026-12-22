@@ -1566,7 +1566,8 @@ test("one sidebar: library search, sticky notes, comments with replies, presenta
       `select count(*) from scenes, jsonb_array_elements(data->'elements') e where id='${sceneId}' and coalesce((e->>'isDeleted')::bool,false)=false and ${where}`,
     );
 
-  // sticky note: N, click, type
+  // sticky note: N, click, type (the tool mounts once the editor is ready)
+  await page.getByTestId("toolbar-sticky").waitFor({ state: "attached" });
   await page.mouse.click(700, 500);
   await page.keyboard.press("n");
   await page.mouse.click(400, 350);
@@ -1611,6 +1612,17 @@ test("one sidebar: library search, sticky notes, comments with replies, presenta
       ),
     )
     .toBe("1");
+
+  // notes and stickies are one kind of note: the sticky is listed, then becomes a full note
+  await page.getByTestId("sidebar-tab-notes").click();
+  await expect(page.getByTestId("sticky-card")).toHaveCount(1);
+  await page.getByTestId("sticky-make-note").click();
+  await expect(page.getByTestId("note-card")).toHaveCount(1);
+  await expect(page.getByTestId("note-on-board")).toBeVisible();
+  await expect(page.getByTestId("sticky-card")).toHaveCount(0);
+  await expect
+    .poll(() => sql(`select body from scene_notes where scene_id='${sceneId}'`))
+    .toBe("Ship it");
 
   // presentation: a frame from the selection, present, leave with Esc
   await page.mouse.click(400, 350);

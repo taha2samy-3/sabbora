@@ -904,6 +904,7 @@ export function BoardEditor(props: Props) {
         {editorApi && (
           <NotesPanel
             api={editorApi}
+            mod={mod}
             sceneId={sceneId}
             canEdit={canEdit}
             canComment={canComment}
