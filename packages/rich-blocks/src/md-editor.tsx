@@ -59,6 +59,7 @@ export function MarkdownEditor({
   useEffect(() => {
     const el = host.current;
     if (!el) return;
+    let disposed = false;
     const done = () => {
       handlers.current.onDone();
       return true;
@@ -145,7 +146,10 @@ export function MarkdownEditor({
             if (u.docChanged) handlers.current.onChange(u.state.doc.toString());
           }),
           EditorView.domEventHandlers({
-            blur: () => handlers.current.onBlur(),
+            // destroying the view blurs it (React dev mode mounts effects twice): not a click away
+            blur: () => {
+              if (!disposed) handlers.current.onBlur();
+            },
             paste: (e, v) =>
               insertImages(v, e.clipboardData?.files, v.state.selection.main.head, e),
             drop: (e, v) => {
@@ -164,6 +168,7 @@ export function MarkdownEditor({
     const events = ["keydown", "keyup", "paste", "copy", "cut"] as const;
     for (const t of events) el.addEventListener(t, keep);
     return () => {
+      disposed = true;
       for (const t of events) el.removeEventListener(t, keep);
       view.destroy();
     };
