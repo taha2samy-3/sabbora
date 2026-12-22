@@ -1,5 +1,6 @@
 "use client";
 // The board editor (P1.2–P1.4): Excalidraw + autosave + image files + thumbnails.
+import { useLibrarySync } from "./library-sync.ts";
 import { appStateSig, orderChanged } from "./save-helpers.ts";
 import "@excalidraw/excalidraw/index.css";
 import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
@@ -141,6 +142,8 @@ export function BoardEditor(props: Props) {
   const [status, setStatus] = useState<Status>(canEdit ? "saved" : "readonly");
   const [title, setTitle] = useState(props.title);
   const [editorApi, setEditorApi] = useState<ExcalidrawImperativeAPI | null>(null);
+  // the Library panel lives on the server (ADR 0041): it follows the person and the AI can use it
+  const onLibraryChange = useLibrarySync(editorApi);
   const [mod, setMod] = useState<ExcalidrawModule | null>(null);
   const [notesOpen, setNotesOpen] = useState(false);
   const [noteCount, setNoteCount] = useState(0);
@@ -763,6 +766,11 @@ export function BoardEditor(props: Props) {
           autoFocus
           name={title}
           UIOptions={{ canvasActions: { toggleTheme: true } }}
+          onLibraryChange={onLibraryChange}
+          // "Browse libraries" comes back here with #addLibrary=<url>
+          libraryReturnUrl={
+            typeof window === "undefined" ? undefined : window.location.href.split("#")[0]
+          }
         />
         {editorApi && mod && canEdit && <ConnectionPoints api={editorApi} mod={mod} />}
         {editorApi && mod && canEdit && (

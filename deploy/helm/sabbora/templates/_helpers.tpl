@@ -97,6 +97,10 @@ app.kubernetes.io/component: {{ index . 1 }}
   value: {{ .Values.policy.apiTokenMaxDays | quote }}
 - name: MCP_RATE_LIMIT_PER_MIN
   value: {{ .Values.policy.mcpRateLimitPerMin | quote }}
+- name: LIBRARY_CATALOG_URL
+  value: {{ .Values.policy.libraryCatalogUrl | quote }}
+- name: LIBRARY_ALLOWED_HOSTS
+  value: {{ .Values.policy.libraryAllowedHosts | quote }}
 - name: TEAMS_ENABLED
   value: {{ .Values.teams.enabled | quote }}
 - name: TEAMS_APP_ID

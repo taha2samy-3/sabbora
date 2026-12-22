@@ -47,3 +47,4 @@ Decisions are never deleted. If a decision changes, we create a new ADR and mark
 | [0038](0038-images-in-markdown.md) | Images in Markdown: board images only, embedded in SVG as data URLs | Accepted | 2026-12-17 |
 | [0039](0039-mcp-layout-and-prompts.md) | MCP knows the board's space (boxes, bounds, placement beside) and ships drawing workflows as prompts | Accepted | 2026-12-17 |
 | [0040](0040-review-fixes-token-scope-and-saves.md) | Hardening after the AI workspace release: token scope everywhere, safe uploads, saves that keep z-order and appState, shared AI pause and MCP rate limit | Accepted | 2026-12-22 |
+| [0041](0041-excalidraw-libraries.md) | Excalidraw libraries on the server (synced with the editor, installed by the server from the catalog or allowed hosts) and MCP library tools | Accepted | 2026-12-22 |

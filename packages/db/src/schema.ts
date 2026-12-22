@@ -493,3 +493,19 @@ export const templates = pgTable(
   },
   (t) => [index("templates_space_kind_idx").on(t.spaceId, t.kind)],
 );
+
+/**
+ * A person's Excalidraw library (ADR 0041): the items in the editor's Library panel, kept on
+ * the server so they follow the person across browsers and the AI can use them over MCP.
+ */
+export const userLibraries = pgTable("user_libraries", {
+  userId: text("user_id")
+    .primaryKey()
+    .references(() => users.id, { onDelete: "cascade" }),
+  /** Excalidraw LibraryItem[] (id, status, elements, created, name) */
+  items: jsonb("items").$type<Record<string, unknown>[]>().notNull().default([]),
+  /** installed libraries: key → { name, url, catalogId, installedAt, itemIds } */
+  sources: jsonb("sources").$type<Record<string, unknown>>().notNull().default({}),
+  version: integer("version").notNull().default(0),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+});

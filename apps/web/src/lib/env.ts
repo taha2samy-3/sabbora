@@ -72,6 +72,17 @@ const schema = z.object({
   /** personal access tokens for the MCP server (ADR 0034): longest life a token may have */
   API_TOKEN_MAX_DAYS: z.coerce.number().int().min(1).max(365).default(90),
 
+  /**
+   * Excalidraw libraries (ADR 0041): the public catalog the server may install from.
+   * Empty = no catalog (air-gapped); point it at an internal mirror of the same layout.
+   */
+  LIBRARY_CATALOG_URL: z
+    .union([z.url(), z.literal("")])
+    .default("https://libraries.excalidraw.com")
+    .transform((u) => u.replace(/\/+$/, "")),
+  /** more hosts (comma separated) whose https .excalidrawlib files may be installed by URL */
+  LIBRARY_ALLOWED_HOSTS: z.string().default(""),
+
   /** Microsoft Teams tabs (P2.7, ADR 0033): lets Teams frame the app; needs an https APP_URL */
   TEAMS_ENABLED: bool(false),
   /** the Teams app id (a GUID) that `mise run teams:package` writes into the manifest */

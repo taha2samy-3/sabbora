@@ -42,6 +42,10 @@ policy:
   apiTokenMaxDays: 90
   # MCP calls per minute for each personal access token (0 = no limit)
   mcpRateLimitPerMin: 240
+  # Excalidraw libraries (ADR 0041): the catalog the server installs from ("" = off, e.g. air-gapped;
+  # or an internal mirror with the same layout), and more hosts allowed for .excalidrawlib URLs
+  libraryCatalogUrl: "https://libraries.excalidraw.com"
+  libraryAllowedHosts: ""
 
 teams:
   enabled: false

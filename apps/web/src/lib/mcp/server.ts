@@ -43,6 +43,7 @@ import {
   text,
 } from "./elements.ts";
 import { type Box, boxesOf, boxOf, findSpot, inArea, spaceOf } from "./layout.ts";
+import { registerLibraryMcpTools } from "./library-tools.ts";
 import { registerExtraMcpTools } from "./server-extras.ts";
 import { analyzeTextFit, smartMarkdownWidth } from "./text-metrics.ts";
 
@@ -76,6 +77,11 @@ Content & prompts
   Avoid stacking giant tables or wrapping everything in wireframe frames.
 - In Mermaid sequenceDiagram messages, avoid semicolons (;) and angle brackets (< >) — they break parsing.
 - Diagrams supported in fences & add_diagram: mermaid, plantuml, d2, dot/graphviz, c4plantuml, erd.
+- Libraries (icons and stencils): list_library finds items you already have; if nothing fits,
+  search_library_catalog then install_library. place_library_items puts them on a board
+  (with a label, sized by width) and answers anchor_id per copy: connect them with add_shapes
+  arrows using from_id / to_id. Prefer library icons for well-known things (Kubernetes, queues,
+  databases, cloud services); draw plain shapes for the rest.
 - Prompts: explain_with_drawings, draw_architecture, review_board.`;
 
 const color = z
@@ -1247,6 +1253,7 @@ export function buildMcpServer(actor: Actor) {
 
   // Register workspace, CAD, SVG/image asset, layer, template, checkpoint & Markdown I/O tools
   registerExtraMcpTools(server, db, actor, appUrl);
+  registerLibraryMcpTools(server, db, actor);
 
   // Prompts: ready workflows ("skills") a client can offer
   const prompt = (txt: string) => ({
@@ -1288,9 +1295,14 @@ export function buildMcpServer(actor: Actor) {
 
 1. ${board_id ? `get_board ${board_id}; check folder_rules and start at space.free.right.` : "Check get_workspace_tree, place inside an Architecture folder (create_folder if needed), then create_board."}
 2. Group parts in layers left to right: clients | edge | services | data stores | external systems.
-3. Use one apply_board_ops / add_shapes call with fit_text: true, snap_grid: 20, routing: "orthogonal", and refs (from_ref/to_ref).
-4. Add add_explanation per non-obvious part and a Mermaid/PlantUML/D2 diagram for the key flow.
-5. Run inspect_layout to ensure no overlaps or crossing arrows, then get_link.`),
+3. Icons: for well-known parts (Kubernetes objects, queues like RabbitMQ/Kafka, databases, cloud services)
+   look in list_library; if missing, search_library_catalog and install_library the best match.
+   Place them with place_library_items (width ~100-140, a label each, at: beside for neighbours) and
+   connect their anchor_id with add_shapes arrows (from_id/to_id, labelled with what flows).
+4. Draw the rest (and layer frames/titles) with one apply_board_ops / add_shapes call with fit_text: true,
+   snap_grid: 20, routing: "orthogonal", and refs (from_ref/to_ref).
+5. Add add_explanation per non-obvious part and a Mermaid/PlantUML/D2 diagram for the key flow.
+6. Run inspect_layout to ensure no overlaps or crossing arrows, then get_link.`),
   );
 
   server.registerPrompt(
