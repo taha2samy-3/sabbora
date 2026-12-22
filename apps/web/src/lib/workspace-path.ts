@@ -32,3 +32,48 @@ export function isWithinTokenScope(
   }
   return true;
 }
+
+/** Whether a token carries any space/folder/board limit at all. */
+export const hasTokenScope = (a: TokenScopeLimits) =>
+  Boolean(a.allowedSpaceIds?.length || a.allowedCollectionIds?.length || a.allowedSceneIds?.length);
+
+/** A folder and its ancestors (nearest first), from a parent map; [] for the space root. */
+export function chainOf(parents: ReadonlyMap<string, string | null>, folderId: string | null) {
+  const chain: string[] = [];
+  let at = folderId;
+  while (at && chain.length < 50 && !chain.includes(at)) {
+    chain.push(at);
+    at = parents.get(at) ?? null;
+  }
+  return chain;
+}
+
+/**
+ * What a scoped token may see inside one space: boards in scope, folders in scope, and the
+ * ancestors of both (so the path to an allowed folder or board is still navigable).
+ */
+export function scopeView(
+  actor: TokenScopeLimits,
+  spaceId: string,
+  folders: readonly { id: string; parentId: string | null }[],
+) {
+  const parents = new Map(folders.map((f) => [f.id, f.parentId ?? null] as const));
+  const folderIn = (id: string) =>
+    isWithinTokenScope(actor, { spaceId, folderChainIds: chainOf(parents, id) });
+  const boardIn = (b: { id: string; collectionId: string | null }) =>
+    isWithinTokenScope(actor, {
+      spaceId,
+      folderChainIds: chainOf(parents, b.collectionId),
+      sceneId: b.id,
+    });
+  /** in-scope folders plus every ancestor of an in-scope folder or board */
+  const visibleFolders = (boards: readonly { id: string; collectionId: string | null }[]) => {
+    const out = new Set<string>();
+    for (const f of folders)
+      if (folderIn(f.id)) for (const id of chainOf(parents, f.id)) out.add(id);
+    for (const b of boards)
+      if (boardIn(b)) for (const id of chainOf(parents, b.collectionId)) out.add(id);
+    return out;
+  };
+  return { parents, folderIn, boardIn, visibleFolders };
+}

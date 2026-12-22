@@ -305,8 +305,14 @@ function buildShapesBatch(
         ];
         routedPts = routeArrowPoints(from, to, s.routing, otherBoxes);
       }
-      made = linear(s.type, { points: routedPts, from, to, style }) as unknown as El;
-      if (s.routing && s.routing !== "straight" && s.type === "arrow") made.elbowed = true;
+      made = linear(s.type, {
+        points: routedPts,
+        from,
+        to,
+        style,
+        // an elbow arrow only for an orthogonal route (linear checks); the editor keeps routing it
+        elbowed: Boolean(s.routing && s.routing !== "straight"),
+      }) as unknown as El;
       if (from && to) {
         for (const b of [from, to]) {
           const target = b as unknown as El;

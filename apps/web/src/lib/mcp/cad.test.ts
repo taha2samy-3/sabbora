@@ -110,3 +110,19 @@ describe("CAD geometry & layout tools", () => {
     expect(secs[1]?.title).toBe("Architecture");
   });
 });
+
+describe("splitMarkdownSections and code fences", () => {
+  it("keeps '#' lines inside ``` and ~~~ fences in their section", () => {
+    const md =
+      "# Setup\n```bash\n# install deps\nnpm i\n```\n~~~\n## not a heading\n~~~\n## Run\nnpm start";
+    const secs = splitMarkdownSections(md);
+    expect(secs.map((s) => s.title)).toEqual(["Setup", "Run"]);
+    expect(secs[0]?.body).toContain("# install deps\nnpm i\n```");
+    expect(secs[0]?.body).toContain("## not a heading");
+  });
+
+  it("a shorter or different fence does not close a longer one", () => {
+    const md = "# A\n````md\n```\n# inner\n```\n````\n# B\nx";
+    expect(splitMarkdownSections(md).map((s) => s.title)).toEqual(["A", "B"]);
+  });
+});

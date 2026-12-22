@@ -5,6 +5,7 @@ import { userFromBearer } from "../../../lib/api-tokens.ts";
 import { getDb } from "../../../lib/db.ts";
 import { HttpError } from "../../../lib/http.ts";
 import { buildMcpServer } from "../../../lib/mcp/server.ts";
+import { mcpLimiterForTokens } from "../../../lib/rate-limit.ts";
 
 export const dynamic = "force-dynamic";
 // a picture comes in base64 inside the JSON: 10 MB of file is about 14 MB of request
@@ -21,6 +22,13 @@ async function serve(req: Request): Promise<Response> {
       { status, headers: { "WWW-Authenticate": 'Bearer realm="sabbora"' } },
     );
   }
+  // per token, across replicas: a runaway agent can't flood the instance
+  const rate = await mcpLimiterForTokens().hit(actor.tokenId ?? actor.user.id);
+  if (!rate.ok)
+    return Response.json(
+      { error: `too many MCP calls for this token: retry in ${rate.retryAfterS}s` },
+      { status: 429, headers: { "Retry-After": String(rate.retryAfterS) } },
+    );
   if (Number(req.headers.get("content-length") ?? 0) > MAX_REQUEST_BYTES)
     return Response.json({ error: "request too large" }, { status: 413 });
   const server = buildMcpServer({

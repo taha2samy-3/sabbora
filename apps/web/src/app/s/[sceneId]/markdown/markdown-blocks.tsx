@@ -181,7 +181,7 @@ export function MarkdownBlocks({
       source: string,
       options: MarkdownOptions,
       textFontFamily: number,
-      opts?: { capture?: boolean },
+      opts?: { capture?: boolean; onlyIfUnchanged?: boolean },
     ) => {
       const seq = (renderSeq.current.get(target.id) ?? 0) + 1;
       renderSeq.current.set(target.id, seq);
@@ -210,6 +210,16 @@ export function MarkdownBlocks({
       if (isMarkdownBlock(target)) {
         const live = current.find((e) => e.id === target.id);
         if (!live || live.isDeleted) return null;
+        if (opts?.onlyIfUnchanged) {
+          // the block changed while it rendered (e.g. the AI rewrote it): never write the old
+          // source over the new one; the caller queues the new version instead
+          const now = live.customData as Partial<MarkdownBlockData> | undefined;
+          if (
+            now?.source !== source ||
+            JSON.stringify(now?.options ?? null) !== JSON.stringify(options ?? null)
+          )
+            return null;
+        }
         const updated = mod.newElementWith(
           live as Block,
           {
@@ -289,7 +299,10 @@ export function MarkdownBlocks({
           if (!claimed || disposed) return;
           const cd = b.customData as MarkdownBlockData & { pending?: boolean };
           try {
-            await place(b, cd.source, cd.options, cd.textFontFamily, { capture: false });
+            await place(b, cd.source, cd.options, cd.textFontFamily, {
+              capture: false,
+              onlyIfUnchanged: true,
+            });
           } catch {
             failed.add(key);
           } finally {
@@ -298,6 +311,9 @@ export function MarkdownBlocks({
         })().finally(() => {
           inFlight.delete(b.id);
           running--;
+          // a newer version that arrived while this one rendered was skipped by check():
+          // look again, so it gets its own render
+          scheduleCheck();
           pump();
         });
       }
@@ -319,12 +335,13 @@ export function MarkdownBlocks({
       }
       pump();
     };
-    check();
-    const unsub = api.onChange(() => {
-      if (queued) return;
+    function scheduleCheck() {
+      if (queued || disposed) return;
       queued = true;
       requestAnimationFrame(check);
-    });
+    }
+    check();
+    const unsub = api.onChange(scheduleCheck);
     return () => {
       disposed = true;
       unsub();

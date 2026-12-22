@@ -3,7 +3,7 @@
 import { type DbLike, schema } from "@sabbora/db";
 import { batchSceneAccess } from "@sabbora/db/access";
 import { newId } from "@sabbora/shared";
-import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import { parseBoardLink } from "./board-links.ts";
 import { getEnv } from "./env.ts";
 
@@ -13,6 +13,9 @@ export type SearchDoc = {
   sourceKind: "title" | "text" | "markdown" | "note";
   content: string;
 };
+
+/** Narrows a set of board ids further, e.g. to a token's scope (identity when absent). */
+export type SceneFilter = (sceneIds: string[]) => Promise<Set<string>>;
 
 export type ExtractedLink = {
   fromElementId: string | null;
@@ -179,6 +182,7 @@ export async function searchContentForUser(
   user: { id: string; instanceRole: string },
   query: string,
   limit = 30,
+  allow?: SceneFilter,
 ) {
   const q = query.trim();
   if (!q) return [];
@@ -207,8 +211,9 @@ export async function searchContentForUser(
     rows.map((r) => r.sceneId),
     getEnv().MAX_LINK_ROLE,
   );
+  const scoped = allow ? await allow([...access.keys()]) : null;
   return rows
-    .filter((r) => access.has(r.sceneId))
+    .filter((r) => access.has(r.sceneId) && (!scoped || scoped.has(r.sceneId)))
     .slice(0, limit)
     .map((r) => ({
       board_id: r.sceneId,
@@ -225,6 +230,7 @@ export async function getBacklinksForUser(
   db: DbLike,
   user: { id: string; instanceRole: string },
   sceneId: string,
+  allow?: SceneFilter,
 ) {
   const rows = await db
     .select({
@@ -243,8 +249,9 @@ export async function getBacklinksForUser(
     rows.map((r) => r.fromSceneId),
     getEnv().MAX_LINK_ROLE,
   );
+  const scoped = allow ? await allow([...access.keys()]) : null;
   return rows
-    .filter((r) => access.has(r.fromSceneId))
+    .filter((r) => access.has(r.fromSceneId) && (!scoped || scoped.has(r.fromSceneId)))
     .map((r) => ({
       from_board_id: r.fromSceneId,
       from_board_title: r.fromTitle,
@@ -255,32 +262,90 @@ export async function getBacklinksForUser(
     }));
 }
 
-/** Accessible board link graph (nodes + directed edges). */
-export async function getGraphForUser(db: DbLike, user: { id: string; instanceRole: string }) {
-  const [allScenes, allLinks] = await Promise.all([
-    db
-      .select({ id: schema.scenes.id, title: schema.scenes.title })
+export const GRAPH_MAX_NODES = 500;
+const GRAPH_PAGE = 500;
+const GRAPH_MAX_SCANNED = 20_000;
+const GRAPH_MAX_EDGES = 5_000;
+
+/**
+ * The link graph between boards the user can open (nodes + directed edges). Boards are
+ * walked newest first in pages, keeping only accessible ones, until GRAPH_MAX_NODES are
+ * found; edges are then read only between those nodes. Same answer for the same data.
+ */
+export async function getGraphForUser(
+  db: DbLike,
+  user: { id: string; instanceRole: string },
+  allow?: SceneFilter,
+) {
+  const nodes: { id: string; title: string }[] = [];
+  // keyset paging: (updatedAt, id) of the last board seen
+  const at: { cursor: { updatedAt: Date; id: string } | null } = { cursor: null };
+  let scanned = 0;
+  let exhausted = false;
+  while (nodes.length < GRAPH_MAX_NODES && scanned < GRAPH_MAX_SCANNED) {
+    const after = at.cursor;
+    const page = await db
+      .select({
+        id: schema.scenes.id,
+        title: schema.scenes.title,
+        updatedAt: schema.scenes.updatedAt,
+      })
       .from(schema.scenes)
-      .where(isNull(schema.scenes.deletedAt))
-      .limit(500),
-    db.select().from(schema.sceneLinks).limit(1000),
-  ]);
-  const access = await batchSceneAccess(
-    db,
-    user,
-    allScenes.map((s) => s.id),
-    getEnv().MAX_LINK_ROLE,
-  );
-  const nodes = allScenes
-    .filter((s) => access.has(s.id))
-    .map((s) => ({ id: s.id, title: s.title }));
-  const nodeIds = new Set(nodes.map((n) => n.id));
-  const edges = allLinks
-    .filter((l) => nodeIds.has(l.fromSceneId) && nodeIds.has(l.toSceneId))
-    .map((l) => ({
-      from: l.fromSceneId,
-      to: l.toSceneId,
-      kind: l.kind,
-    }));
-  return { nodes, edges };
+      .where(
+        and(
+          isNull(schema.scenes.deletedAt),
+          after
+            ? or(
+                lt(schema.scenes.updatedAt, after.updatedAt),
+                and(eq(schema.scenes.updatedAt, after.updatedAt), lt(schema.scenes.id, after.id)),
+              )
+            : undefined,
+        ),
+      )
+      .orderBy(desc(schema.scenes.updatedAt), desc(schema.scenes.id))
+      .limit(GRAPH_PAGE);
+    scanned += page.length;
+    const last = page.at(-1);
+    if (last) at.cursor = { updatedAt: last.updatedAt, id: last.id };
+    const access = await batchSceneAccess(
+      db,
+      user,
+      page.map((p) => p.id),
+      getEnv().MAX_LINK_ROLE,
+    );
+    let ok = page.filter((p) => access.has(p.id));
+    if (allow && ok.length) {
+      const scoped = await allow(ok.map((p) => p.id));
+      ok = ok.filter((p) => scoped.has(p.id));
+    }
+    for (const p of ok.slice(0, GRAPH_MAX_NODES - nodes.length))
+      nodes.push({ id: p.id, title: p.title });
+    if (page.length < GRAPH_PAGE) {
+      exhausted = true;
+      break;
+    }
+  }
+  const nodeIds = nodes.map((n) => n.id);
+  const links = nodeIds.length
+    ? await db
+        .select({
+          from: schema.sceneLinks.fromSceneId,
+          to: schema.sceneLinks.toSceneId,
+          kind: schema.sceneLinks.kind,
+        })
+        .from(schema.sceneLinks)
+        .where(
+          and(
+            inArray(schema.sceneLinks.fromSceneId, nodeIds),
+            inArray(schema.sceneLinks.toSceneId, nodeIds),
+          ),
+        )
+        .orderBy(asc(schema.sceneLinks.fromSceneId), asc(schema.sceneLinks.toSceneId))
+        .limit(GRAPH_MAX_EDGES)
+    : [];
+  return {
+    nodes,
+    edges: links,
+    truncated: !exhausted || links.length === GRAPH_MAX_EDGES,
+  };
 }

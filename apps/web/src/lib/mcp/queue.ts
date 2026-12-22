@@ -107,19 +107,65 @@ export class BoardQueue {
   }
 }
 
-/** Tracks boards where a user paused AI mutations. */
-const pausedBoards = new Map<string, { pausedAt: number; reason?: string }>();
+export type PauseState = { pausedAt: number; reason?: string };
+
+/** The few Valkey commands the pause store needs (lets tests pass a fake). */
+type KV = {
+  get(key: string): Promise<string | null>;
+  set(key: string, value: string, opts?: { EX?: number }): Promise<unknown>;
+  del(key: string): Promise<unknown>;
+};
+
+const PAUSE_TTL_S = 7 * 24 * 3600; // a forgotten pause ends after a week
+
+/**
+ * Boards where a user paused AI edits. Stored in Valkey so every web replica sees it (the MCP
+ * route is stateless: any replica may serve the next call); in memory when Valkey is not set up
+ * or not reachable.
+ */
+export function createPauseStore(kv: () => Promise<KV | null>) {
+  const local = new Map<string, PauseState>();
+  const key = (boardId: string) => `sab:ai-pause:${boardId}`;
+  return {
+    async set(boardId: string, paused: boolean, reason?: string) {
+      const state: PauseState = { pausedAt: Date.now(), reason };
+      if (paused) local.set(boardId, state);
+      else local.delete(boardId);
+      const c = await kv().catch(() => null);
+      if (!c) return;
+      try {
+        if (paused) await c.set(key(boardId), JSON.stringify(state), { EX: PAUSE_TTL_S });
+        else await c.del(key(boardId));
+      } catch {
+        // the in-memory copy still applies on this replica
+      }
+    },
+    async get(boardId: string): Promise<PauseState | null> {
+      const c = await kv().catch(() => null);
+      if (c) {
+        try {
+          const raw = await c.get(key(boardId));
+          return raw ? (JSON.parse(raw) as PauseState) : null;
+        } catch {
+          // fall through to the local copy
+        }
+      }
+      return local.get(boardId) ?? null;
+    },
+  };
+}
+
+const pauses = createPauseStore(async () => (await import("../valkey.ts")).valkey());
 export const boardWriteQueue = new BoardQueue();
 
 export function setBoardAiPaused(boardId: string, paused: boolean, reason?: string) {
-  if (paused) pausedBoards.set(boardId, { pausedAt: Date.now(), reason });
-  else pausedBoards.delete(boardId);
+  return pauses.set(boardId, paused, reason);
 }
 
 export function getBoardAiPauseState(boardId: string) {
-  return pausedBoards.get(boardId) ?? null;
+  return pauses.get(boardId);
 }
 
-export function isBoardAiPaused(boardId: string): boolean {
-  return pausedBoards.has(boardId);
+export async function isBoardAiPaused(boardId: string): Promise<boolean> {
+  return (await pauses.get(boardId)) !== null;
 }

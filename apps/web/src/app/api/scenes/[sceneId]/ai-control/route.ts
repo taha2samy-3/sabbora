@@ -25,7 +25,7 @@ export function GET(_req: NextRequest, { params }: Ctx) {
     const { sceneId } = await params;
     const access = await sceneForUser(getDb(), user, sceneId);
     if (!access) throw new HttpError(404, "not found");
-    const pause = getBoardAiPauseState(sceneId);
+    const pause = await getBoardAiPauseState(sceneId);
     return Response.json({
       paused: Boolean(pause),
       reason: pause?.reason ?? null,
@@ -45,7 +45,7 @@ export function POST(req: NextRequest, { params }: Ctx) {
     if (!canEdit(access.role)) throw new HttpError(403, "read-only");
     const parsed = bodySchema.safeParse(await req.json().catch(() => ({})));
     if (!parsed.success) throw new HttpError(400, "invalid payload");
-    setBoardAiPaused(sceneId, parsed.data.paused, parsed.data.reason);
+    await setBoardAiPaused(sceneId, parsed.data.paused, parsed.data.reason);
     await aiStatusChanged({
       sceneId,
       active: false,

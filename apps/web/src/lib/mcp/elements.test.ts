@@ -82,3 +82,96 @@ describe("MCP elements", () => {
     expect(fitWithin({ width: 2000, height: 1000 }, 800)).toEqual({ width: 800, height: 400 });
   });
 });
+
+const props = (x: unknown) => x as Record<string, unknown>;
+
+describe("linear with a route", () => {
+  const a = shape("rectangle", 0, 0, 100, 60);
+  const b = shape("rectangle", 300, 200, 100, 60);
+  const route: [number, number][] = [
+    [100, 30],
+    [200, 30],
+    [200, 230],
+    [300, 230],
+  ];
+
+  it("keeps the given points between from and to (the route is not replaced)", () => {
+    const arrow = linear("arrow", { points: route, from: a, to: b });
+    expect(arrow.points).toHaveLength(4);
+    expect(arrow.points[2]).toEqual([100, 200]);
+    expect(arrow.startBinding?.elementId).toBe(a.id);
+    expect(arrow.endBinding?.elementId).toBe(b.id);
+    expect(props(arrow).elbowed).toBe(false);
+  });
+
+  it("an orthogonal route becomes an elbow arrow with fixed-point bindings", () => {
+    const arrow = linear("arrow", { points: route, from: a, to: b, elbowed: true }) as ReturnType<
+      typeof linear
+    > & { fixedSegments: unknown; startIsSpecial: unknown; endIsSpecial: unknown };
+    expect(props(arrow).elbowed).toBe(true);
+    expect(arrow.roundness).toBeNull();
+    expect(arrow.fixedSegments).toBeNull();
+    expect(arrow.startIsSpecial).toBeNull();
+    expect(arrow.endIsSpecial).toBeNull();
+    expect(arrow.startBinding).toMatchObject({ elementId: a.id, fixedPoint: [1, 0.5] });
+    expect(arrow.endBinding).toMatchObject({ elementId: b.id, fixedPoint: [0, 0.5] });
+  });
+
+  it("a diagonal route is never marked elbowed", () => {
+    const arrow = linear("arrow", {
+      points: [
+        [100, 30],
+        [300, 230],
+      ],
+      from: a,
+      to: b,
+      elbowed: true,
+    });
+    expect(props(arrow).elbowed).toBe(false);
+  });
+
+  it("moves an end that sits inside its shape out to the edge", () => {
+    const arrow = linear("arrow", {
+      points: [
+        [50, 30],
+        [200, 30],
+        [200, 230],
+        [300, 230],
+      ],
+      from: a,
+      to: b,
+    });
+    expect(arrow.x).toBeGreaterThanOrEqual(100);
+  });
+
+  it("without points still runs straight edge to edge", () => {
+    const arrow = linear("arrow", { from: a, to: b });
+    expect(arrow.points).toHaveLength(2);
+  });
+});
+
+describe("templates", () => {
+  it("every template arrow is listed in boundElements of both ends", async () => {
+    const { BUILTIN_TEMPLATES } = await import("./templates.ts");
+    for (const t of BUILTIN_TEMPLATES) {
+      const els = t.build() as unknown as {
+        id: string;
+        type: string;
+        boundElements?: { id: string }[] | null;
+        startBinding?: { elementId: string } | null;
+        endBinding?: { elementId: string } | null;
+      }[];
+      const byId = new Map(els.map((e) => [e.id, e]));
+      for (const e of els.filter((x) => x.type === "arrow")) {
+        for (const end of [e.startBinding, e.endBinding]) {
+          if (!end) continue;
+          const shapeEl = byId.get(end.elementId);
+          expect(
+            shapeEl?.boundElements?.some((x) => x.id === e.id),
+            `${t.id}: ${e.id}`,
+          ).toBe(true);
+        }
+      }
+    }
+  });
+});
