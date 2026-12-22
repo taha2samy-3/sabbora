@@ -70,13 +70,22 @@ export function mergeElements(
 
 /**
  * If the sender's list covers every live element, its order wins (it is the full scene and
- * may have moved layers); otherwise the stored order stays.
+ * may have moved layers). A partial list (a delta save) cannot say where the elements it did
+ * not mention sit, so the order then comes from Excalidraw's fractional `index`, which a layer
+ * change rewrites on the moved elements. Without an index on every element the stored order
+ * stays.
  */
 function reorder(elements: SceneElement[], incoming: readonly SceneElement[]): SceneElement[] {
   const pos = new Map<string, number>();
   incoming.forEach((e, i) => {
     if (!e.isDeleted) pos.set(e.id, i);
   });
-  if (!elements.every((e) => pos.has(e.id))) return elements;
-  return [...elements].sort((a, b) => (pos.get(a.id) ?? 0) - (pos.get(b.id) ?? 0));
+  if (elements.every((e) => pos.has(e.id)))
+    return [...elements].sort((a, b) => (pos.get(a.id) ?? 0) - (pos.get(b.id) ?? 0));
+  if (!elements.every((e) => typeof e.index === "string" && e.index)) return elements;
+  // fractional-indexing keys are base62 in ASCII order: plain string comparison, not locale
+  return elements
+    .map((e, i) => ({ e, i, k: e.index as string }))
+    .sort((a, b) => (a.k < b.k ? -1 : a.k > b.k ? 1 : a.i - b.i))
+    .map((x) => x.e);
 }

@@ -1,5 +1,6 @@
 "use client";
 // The board editor (P1.2–P1.4): Excalidraw + autosave + image files + thumbnails.
+import { appStateSig, orderChanged } from "./save-helpers.ts";
 import "@excalidraw/excalidraw/index.css";
 import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 import { setDiagramEndpoint } from "@sabbora/rich-blocks/diagram";
@@ -109,6 +110,14 @@ export function BoardEditor(props: Props) {
   const modRef = useRef<ExcalidrawModule | null>(null);
   const versionRef = useRef(props.version);
   const savedSigRef = useRef<string | null>(null);
+  /** the persisted appState (background, grid) as last saved or loaded */
+  const savedAppSigRef = useRef(appStateSig(props.appState as Record<string, unknown>));
+  /** z-order (live element ids) as last saved: a layer change is sent as the full list */
+  const savedOrderRef = useRef<string[]>(
+    (props.elements as { id?: string; isDeleted?: boolean }[])
+      .filter((e) => typeof e.id === "string" && !e.isDeleted)
+      .map((e) => e.id as string),
+  );
   const savedVersionsRef = useRef<Map<string, number>>(
     new Map(
       (props.elements as { id?: string; version?: number }[])
@@ -155,7 +164,7 @@ export function BoardEditor(props: Props) {
     (elements: readonly unknown[], appState: Record<string, unknown>) => {
       const m = modRef.current;
       if (!m) return null;
-      return `${m.hashElementsVersion(elements as never)}|${appState.viewBackgroundColor}|${appState.gridSize}|${appState.gridModeEnabled}`;
+      return `${m.hashElementsVersion(elements as never)}|${appStateSig(appState)}`;
     },
     [],
   );
@@ -261,10 +270,12 @@ export function BoardEditor(props: Props) {
       const changed = allElements.filter(
         (e) => e.version > (savedVersionsRef.current.get(e.id) ?? -1),
       );
+      const order = allElements.filter((e) => !e.isDeleted).map((e) => e.id);
       const sendDelta =
         savedVersionsRef.current.size > 0 &&
         changed.length > 0 &&
-        changed.length < allElements.length;
+        changed.length < allElements.length &&
+        !orderChanged(savedOrderRef.current, order);
       const payloadElements = sendDelta ? changed : allElements;
       const res = await fetch(`/api/scenes/${sceneId}`, {
         method: "PUT",
@@ -290,6 +301,8 @@ export function BoardEditor(props: Props) {
         );
       }
       savedSigRef.current = sig;
+      savedAppSigRef.current = appStateSig(appState);
+      savedOrderRef.current = order;
       lastSaveAtRef.current = Date.now();
       setStatus("saved");
       const quiet = Date.now() - lastRemoteAtRef.current > AI_BURST_IDLE_MS;
@@ -422,9 +435,11 @@ export function BoardEditor(props: Props) {
         const api = apiRef.current;
         if (api) {
           const all = api.getSceneElementsIncludingDeleted();
-          const hasLocalUnsaved = all.some(
-            (e) => e.version > (savedVersionsRef.current.get(e.id) ?? -1),
-          );
+          // unsaved local work: newer elements, or a background/grid change not saved yet
+          const hasLocalUnsaved =
+            all.some((e) => e.version > (savedVersionsRef.current.get(e.id) ?? -1)) ||
+            appStateSig(api.getAppState() as unknown as Record<string, unknown>) !==
+              savedAppSigRef.current;
           if (!hasLocalUnsaved) {
             if (timerRef.current) {
               clearTimeout(timerRef.current);
@@ -452,6 +467,21 @@ export function BoardEditor(props: Props) {
     onRemoteSync,
   });
   const aiPaused = live.aiStatus.paused ?? aiPausedLocal;
+  // after a reload no ai-status event says the board is paused: ask once, so the pill shows
+  // and an editor can resume AI edits
+  useEffect(() => {
+    if (!canEdit) return;
+    let gone = false;
+    fetch(`/api/scenes/${sceneId}/ai-control`)
+      .then((r) => (r.ok ? (r.json() as Promise<{ paused?: boolean }>) : null))
+      .then((s) => {
+        if (!gone && s?.paused) setAiPausedLocal(true);
+      })
+      .catch(() => {});
+    return () => {
+      gone = true;
+    };
+  }, [canEdit, sceneId]);
   const toggleAiPause = useCallback(async () => {
     const next = !aiPaused;
     setAiPausedLocal(next);

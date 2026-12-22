@@ -151,6 +151,25 @@ function edgePoint(b: Box, to: { x: number; y: number }, gap = 6) {
  * An arrow or line through `points` (scene coordinates). With `from`/`to` boxes it starts and ends on
  * their edges and is bound to them, so it follows when they move.
  */
+/** True when every segment is horizontal or vertical (what an elbow arrow draws). */
+export function isOrthogonal(pts: [number, number][]) {
+  if (pts.length < 2) return false;
+  for (let i = 1; i < pts.length; i++) {
+    const [ax, ay] = pts[i - 1] as [number, number];
+    const [bx, by] = pts[i] as [number, number];
+    if (Math.abs(ax - bx) > 0.5 && Math.abs(ay - by) > 0.5) return false;
+  }
+  return true;
+}
+
+const inside = (b: Box, [x, y]: [number, number]) =>
+  x > b.x && x < b.x + b.width && y > b.y && y < b.y + b.height;
+
+/**
+ * An arrow or line. With `from`/`to` and no points it runs straight between the two edges; with
+ * points too (a route) it keeps them, only moving an end that sits inside its shape out to the
+ * edge. `elbowed` makes it an Excalidraw elbow arrow when the route is orthogonal.
+ */
 export function linear(
   type: "arrow" | "line",
   opts: {
@@ -160,18 +179,33 @@ export function linear(
     style?: Style;
     endArrowhead?: "arrow" | "triangle" | "dot" | "bar" | null;
     startArrowhead?: "arrow" | "triangle" | "dot" | "bar" | null;
+    elbowed?: boolean;
   },
 ) {
-  let pts = opts.points ?? [];
-  if (opts.from && opts.to) {
+  let pts = (opts.points ?? []).map(([x, y]) => [x, y] as [number, number]);
+  if (opts.from && opts.to && pts.length < 2) {
     const a = edgePoint(opts.from, center(opts.to));
     const b = edgePoint(opts.to, center(opts.from));
     pts = [
       [a.x, a.y],
       [b.x, b.y],
     ];
+  } else if (pts.length >= 2) {
+    const first = pts[0] as [number, number];
+    const last = pts.at(-1) as [number, number];
+    if (opts.from && inside(opts.from, first)) {
+      const [nx, ny] = pts[1] as [number, number];
+      const p = edgePoint(opts.from, { x: nx, y: ny });
+      pts[0] = [p.x, p.y];
+    }
+    if (opts.to && inside(opts.to, last)) {
+      const [px, py] = pts.at(-2) as [number, number];
+      const p = edgePoint(opts.to, { x: px, y: py });
+      pts[pts.length - 1] = [p.x, p.y];
+    }
   }
   if (pts.length < 2) throw new Error("an arrow or line needs two points, or from and to");
+  const elbow = type === "arrow" && opts.elbowed === true && isOrthogonal(pts);
   const [x0, y0] = pts[0] as [number, number];
   const rel = pts.map(([x, y]) => [x - x0, y - y0] as [number, number]);
   const xs = rel.map((p) => p[0]);
@@ -184,18 +218,34 @@ export function linear(
     Math.max(...ys) - Math.min(...ys),
     opts.style,
   );
-  e.roundness = type === "arrow" ? { type: 2 } : null;
-  const bind = (b?: Box) => (b ? { elementId: b.id, focus: 0, gap: 6 } : null);
+  e.roundness = type === "arrow" && !elbow ? { type: 2 } : null;
+  // elbow arrows bind to a fixed spot on the shape: its position as a 0..1 ratio of the box
+  const ratio = (v: number, start: number, size: number) =>
+    size > 0 ? Math.min(1, Math.max(0, (v - start) / size)) : 0.5;
+  const bind = (b: Box | undefined, at: [number, number]) => {
+    if (!b) return null;
+    if (!elbow) return { elementId: b.id, focus: 0, gap: 6 };
+    return {
+      elementId: b.id,
+      focus: 0,
+      gap: 6,
+      fixedPoint: [ratio(at[0], b.x, b.width), ratio(at[1], b.y, b.height)] as [number, number],
+    };
+  };
   return {
     ...e,
     points: rel,
     lastCommittedPoint: null,
-    startBinding: bind(opts.from),
-    endBinding: bind(opts.to),
+    startBinding: bind(opts.from, pts[0] as [number, number]),
+    endBinding: bind(opts.to, pts.at(-1) as [number, number]),
     startArrowhead: type === "arrow" ? (opts.startArrowhead ?? null) : null,
     endArrowhead:
       type === "arrow" ? (opts.endArrowhead === undefined ? "arrow" : opts.endArrowhead) : null,
-    ...(type === "arrow" ? { elbowed: false } : {}),
+    ...(type === "arrow"
+      ? elbow
+        ? { elbowed: true, fixedSegments: null, startIsSpecial: null, endIsSpecial: null }
+        : { elbowed: false }
+      : {}),
   };
 }
 

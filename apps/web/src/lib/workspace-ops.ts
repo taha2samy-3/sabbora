@@ -11,9 +11,111 @@ import { getEnv } from "./env.ts";
 import { HttpError } from "./http.ts";
 import { permissionsChanged } from "./live-events.ts";
 import type { Actor } from "./mcp/board-ops.ts";
-import { isWithinTokenScope, splitFolderPath, type TokenScopeLimits } from "./workspace-path.ts";
+import {
+  chainOf as chainFrom,
+  hasTokenScope,
+  isWithinTokenScope,
+  scopeView,
+  splitFolderPath,
+  type TokenScopeLimits,
+} from "./workspace-path.ts";
 
-export { isWithinTokenScope, splitFolderPath, type TokenScopeLimits };
+export { hasTokenScope, isWithinTokenScope, splitFolderPath, type TokenScopeLimits };
+
+const OUT_OF_SCOPE = "this token is scoped to a different space, folder, or board";
+
+/** Parent pointers of every folder in these spaces, deleted ones included (for trash/restore). */
+async function folderParents(db: DbLike, spaceIds: string[]) {
+  if (!spaceIds.length) return new Map<string, string | null>();
+  const rows = await db
+    .select({ id: schema.collections.id, parentId: schema.collections.parentId })
+    .from(schema.collections)
+    .where(inArray(schema.collections.spaceId, spaceIds));
+  return new Map(rows.map((r) => [r.id, r.parentId ?? null] as const));
+}
+
+/**
+ * 403 unless a scoped token may touch this space/folder/board. `chain` overrides the folder
+ * chain (e.g. for a deleted folder, or a folder's place after a move).
+ */
+async function assertInScope(
+  db: DbLike,
+  actor: TokenScopeLimits,
+  target: { spaceId: string; folderId?: string | null; sceneId?: string; chain?: string[] },
+) {
+  if (!hasTokenScope(actor)) return;
+  const chain = target.chain ?? (await folderChain(db, target.folderId ?? null));
+  if (
+    !isWithinTokenScope(actor, {
+      spaceId: target.spaceId,
+      folderChainIds: chain,
+      sceneId: target.sceneId,
+    })
+  )
+    throw new HttpError(403, OUT_OF_SCOPE);
+}
+
+/**
+ * Of these board ids, the ones a scoped token may see (all of them for an unscoped token).
+ * Used to filter search hits, backlinks and the link graph.
+ */
+export async function scenesInTokenScope(
+  db: DbLike,
+  actor: TokenScopeLimits,
+  sceneIds: string[],
+): Promise<Set<string>> {
+  if (!hasTokenScope(actor) || !sceneIds.length) return new Set(sceneIds);
+  const rows = await db
+    .select({
+      id: schema.scenes.id,
+      spaceId: schema.scenes.spaceId,
+      collectionId: schema.scenes.collectionId,
+    })
+    .from(schema.scenes)
+    .where(inArray(schema.scenes.id, [...new Set(sceneIds)]));
+  const parents = await folderParents(db, [...new Set(rows.map((r) => r.spaceId))]);
+  return new Set(
+    rows
+      .filter((r) =>
+        isWithinTokenScope(actor, {
+          spaceId: r.spaceId,
+          folderChainIds: chainFrom(parents, r.collectionId),
+          sceneId: r.id,
+        }),
+      )
+      .map((r) => r.id),
+  );
+}
+
+/** Spaces for this actor: all of the user's spaces, or only those a scoped token reaches. */
+export async function listSpacesForActor(db: DbLike, actor: Actor): Promise<SpaceSummary[]> {
+  const spaces = await listSpacesForUser(db, actor.user);
+  if (!hasTokenScope(actor)) return spaces;
+  const reach = new Set<string>();
+  if (actor.allowedCollectionIds?.length) {
+    const rows = await db
+      .select({ spaceId: schema.collections.spaceId })
+      .from(schema.collections)
+      .where(inArray(schema.collections.id, actor.allowedCollectionIds));
+    for (const r of rows) reach.add(r.spaceId);
+  }
+  if (actor.allowedSceneIds?.length) {
+    const rows = await db
+      .select({ spaceId: schema.scenes.spaceId })
+      .from(schema.scenes)
+      .where(inArray(schema.scenes.id, actor.allowedSceneIds));
+    const scenes = new Set(rows.map((r) => r.spaceId));
+    // with both limits a board must satisfy both: keep the intersection
+    if (actor.allowedCollectionIds?.length) {
+      for (const id of [...reach]) if (!scenes.has(id)) reach.delete(id);
+    } else for (const id of scenes) reach.add(id);
+  }
+  return spaces.filter(
+    (s) =>
+      (!actor.allowedSpaceIds?.length || actor.allowedSpaceIds.includes(s.id)) &&
+      (!(actor.allowedCollectionIds?.length || actor.allowedSceneIds?.length) || reach.has(s.id)),
+  );
+}
 
 export type SpaceSummary = {
   id: string;
@@ -177,11 +279,12 @@ export async function findFolderByPath(
   db: DbLike,
   spaceId: string,
   folderPath: string,
+  startParentId: string | null = null,
 ): Promise<{ id: string; name: string; path: string } | null> {
   const segments = splitFolderPath(folderPath);
   if (!segments.length) return null;
   const { rows } = await spaceFolderMap(db, spaceId);
-  let parentId: string | null = null;
+  let parentId: string | null = startParentId;
   let last: (typeof rows)[number] | undefined;
   for (const seg of segments) {
     const match = rows.find(
@@ -206,6 +309,12 @@ export async function ensureFolderPathOp(
   const segments = splitFolderPath(folderPath);
   if (!segments.length) throw new HttpError(400, "folder path cannot be empty");
   const { rows } = await spaceFolderMap(db, spaceId);
+  const scoped = hasTokenScope(actor);
+  const inScope = (folderId: string | null) =>
+    isWithinTokenScope(actor, {
+      spaceId,
+      folderChainIds: chainFrom(new Map(rows.map((r) => [r.id, r.parentId ?? null])), folderId),
+    });
   let currentParent = parentId;
   const createdIds: string[] = [];
   const resolvedNames: string[] = [];
@@ -219,6 +328,8 @@ export async function ensureFolderPathOp(
       resolvedNames.push(existing.name);
       continue;
     }
+    // a scoped token creates nothing outside its scope (checked before the first insert)
+    if (scoped && !inScope(currentParent)) throw new HttpError(403, OUT_OF_SCOPE);
     const role = await folderRoleFor(db, actor.user, spaceId, currentParent);
     if (!role || !canEdit(role)) {
       throw new HttpError(403, `you can't create folder "${seg}" there`);
@@ -244,6 +355,7 @@ export async function ensureFolderPathOp(
     createdIds.push(id);
     resolvedNames.push(seg);
   }
+  if (scoped && !inScope(currentParent)) throw new HttpError(403, OUT_OF_SCOPE);
   return {
     id: currentParent as string,
     path: `/${resolvedNames.join("/")}`,
@@ -273,9 +385,22 @@ export async function listFoldersForActor(
     if (f.parentId) childCounts.set(f.parentId, (childCounts.get(f.parentId) ?? 0) + 1);
   }
 
-  const wanted = opts.recursive
+  let wanted = opts.recursive
     ? rows
     : rows.filter((f) => (f.parentId ?? null) === (opts.parentId ?? null));
+  if (hasTokenScope(actor)) {
+    const scenes = await db
+      .select({ id: schema.scenes.id, collectionId: schema.scenes.collectionId })
+      .from(schema.scenes)
+      .where(and(eq(schema.scenes.spaceId, opts.spaceId), isNull(schema.scenes.deletedAt)));
+    const view = scopeView(actor, opts.spaceId, rows);
+    const visible = view.visibleFolders(scenes);
+    wanted = wanted.filter((f) => visible.has(f.id));
+    boardCounts.clear();
+    for (const s of scenes)
+      if (s.collectionId && view.boardIn(s))
+        boardCounts.set(s.collectionId, (boardCounts.get(s.collectionId) ?? 0) + 1);
+  }
   return wanted.map((f) => ({
     id: f.id,
     name: f.name,
@@ -297,24 +422,37 @@ export async function getWorkspaceTreeForActor(
   const maxDepth = Math.min(Math.max(1, opts.depth ?? 5), 12);
   const includeBoards = opts.includeBoards !== false;
   const appUrl = getEnv().APP_URL;
-  const spaces = await listSpacesForUser(db, actor.user);
+  const spaces = await listSpacesForActor(db, actor);
   const targetSpaces = opts.spaceId ? spaces.filter((s) => s.id === opts.spaceId) : spaces;
+  const scoped = hasTokenScope(actor);
 
   const out = [];
   for (const s of targetSpaces) {
-    const { rows: folders } = await spaceFolderMap(db, s.id);
-    const boards = includeBoards
-      ? await db
-          .select({
-            id: schema.scenes.id,
-            title: schema.scenes.title,
-            collectionId: schema.scenes.collectionId,
-            updatedAt: schema.scenes.updatedAt,
-          })
-          .from(schema.scenes)
-          .where(and(eq(schema.scenes.spaceId, s.id), isNull(schema.scenes.deletedAt)))
-          .orderBy(desc(schema.scenes.updatedAt))
-      : [];
+    const { rows: allFolders } = await spaceFolderMap(db, s.id);
+    const allBoards =
+      includeBoards || scoped
+        ? await db
+            .select({
+              id: schema.scenes.id,
+              title: schema.scenes.title,
+              collectionId: schema.scenes.collectionId,
+              updatedAt: schema.scenes.updatedAt,
+            })
+            .from(schema.scenes)
+            .where(and(eq(schema.scenes.spaceId, s.id), isNull(schema.scenes.deletedAt)))
+            .orderBy(desc(schema.scenes.updatedAt))
+        : [];
+    let folders = allFolders;
+    let boards = allBoards;
+    if (scoped) {
+      const view = scopeView(actor, s.id, allFolders);
+      const visible = view.visibleFolders(allBoards);
+      folders = allFolders.filter((f) => visible.has(f.id));
+      boards = allBoards.filter((b) => view.boardIn(b));
+      const spaceRootIn = isWithinTokenScope(actor, { spaceId: s.id, folderChainIds: [] });
+      if (!folders.length && !boards.length && !spaceRootIn) continue;
+    }
+    if (!includeBoards) boards = [];
 
     const buildFolderNode = (parentId: string | null, depth: number, prefix: string): unknown[] => {
       if (depth > maxDepth) return [];
@@ -406,9 +544,11 @@ export async function listBoardsWithLocation(
         folderIdsFilter = [...set];
       } else folderIdsFilter = [opts.folderId];
     } else folderIdsFilter = [opts.folderId];
-  } else if (opts.path && opts.spaceId) {
-    const found = await findFolderByPath(db, opts.spaceId, opts.path);
-    if (!found) return [];
+  } else if (opts.path) {
+    // a path is relative to a space: the personal one unless space_id says otherwise
+    const spaceId = opts.spaceId ?? (await personalSpaceOf(db, actor.user.id));
+    const found = await findFolderByPath(db, spaceId, opts.path);
+    if (!found) throw new HttpError(404, `folder path "${opts.path}" not found`);
     folderIdsFilter = [found.id];
   }
 
@@ -444,11 +584,18 @@ export async function listBoardsWithLocation(
     getEnv().MAX_LINK_ROLE,
   );
   const spaceMaps = new Map<string, Awaited<ReturnType<typeof spaceFolderMap>>>();
-  const visible = rows.filter((r) => access.has(r.id)).slice(0, limit);
-  const uniqueSpaces = [...new Set(visible.map((r) => r.spaceId))];
+  const accessible = rows.filter((r) => access.has(r.id));
+  const uniqueSpaces = [...new Set(accessible.map((r) => r.spaceId))];
   await Promise.all(
     uniqueSpaces.map(async (sid) => spaceMaps.set(sid, await spaceFolderMap(db, sid))),
   );
+  const visible = (
+    hasTokenScope(actor)
+      ? accessible.filter((r) =>
+          scopeView(actor, r.spaceId, spaceMaps.get(r.spaceId)?.rows ?? []).boardIn(r),
+        )
+      : accessible
+  ).slice(0, limit);
 
   return visible.map((r) => {
     const map = spaceMaps.get(r.spaceId);
@@ -474,6 +621,11 @@ export async function renameBoardOp(db: DbLike, actor: Actor, sceneId: string, t
   if (!clean) throw new HttpError(400, "title cannot be empty");
   const access = await sceneForUser(db, actor.user, sceneId);
   if (!access || !canEdit(access.role)) throw new HttpError(403, "cannot rename this board");
+  await assertInScope(db, actor, {
+    spaceId: access.scene.spaceId,
+    folderId: access.scene.collectionId,
+    sceneId,
+  });
   await db
     .update(schema.scenes)
     .set({ title: clean, updatedAt: new Date(), updatedBy: actor.user.id })
@@ -501,6 +653,7 @@ export async function renameFolderOp(db: DbLike, actor: Actor, folderId: string,
   if (!folder) throw new HttpError(404, "folder not found");
   const role = await folderRoleFor(db, actor.user, folder.spaceId, folder.id);
   if (!role || !canEdit(role)) throw new HttpError(403, "cannot rename this folder");
+  await assertInScope(db, actor, { spaceId: folder.spaceId, folderId: folder.id });
   await db
     .update(schema.collections)
     .set({ name: clean })
@@ -540,6 +693,14 @@ export async function moveItemOp(
       throw new HttpError(403, "you cannot move this folder");
     spaceId = c.spaceId;
     from = c.parentId;
+  }
+  // a scoped token moves only what it may touch, and only to a place it may touch
+  if (kind === "scene") {
+    await assertInScope(db, actor, { spaceId, folderId: from, sceneId: id });
+    await assertInScope(db, actor, { spaceId, folderId: targetFolderId, sceneId: id });
+  } else {
+    await assertInScope(db, actor, { spaceId, folderId: id });
+    await assertInScope(db, actor, { spaceId, folderId: targetFolderId });
   }
   if (from === targetFolderId) return { ok: true, id, target_folder_id: targetFolderId };
   if (!canEdit(await folderRoleFor(db, actor.user, spaceId, from)))
@@ -587,6 +748,7 @@ export async function getFolderContextOp(db: DbLike, actor: Actor, folderId: str
   if (!f) throw new HttpError(404, "folder not found");
   const role = await folderRoleFor(db, actor.user, f.spaceId, f.id);
   if (!role) throw new HttpError(404, "folder not found or no access");
+  await assertInScope(db, actor, { spaceId: f.spaceId, folderId: f.id });
   const loc = await getBoardLocation(db, { spaceId: f.spaceId, collectionId: f.id });
   return {
     id: f.id,
@@ -614,6 +776,7 @@ export async function setFolderContextOp(
   if (!f) throw new HttpError(404, "folder not found");
   const role = await folderRoleFor(db, actor.user, f.spaceId, f.id);
   if (!role || !canEdit(role)) throw new HttpError(403, "cannot edit folder context");
+  await assertInScope(db, actor, { spaceId: f.spaceId, folderId: f.id });
   await db
     .update(schema.collections)
     .set({
@@ -626,7 +789,7 @@ export async function setFolderContextOp(
 
 /** List deleted boards & folders in spaces the user can edit (Trash / Restore). */
 export async function listTrashOp(db: DbLike, actor: Actor, spaceId?: string) {
-  const spaces = await listSpacesForUser(db, actor.user);
+  const spaces = await listSpacesForActor(db, actor);
   const editableSpaces = spaces
     .filter((s) => canEdit(s.role) && (!spaceId || s.id === spaceId))
     .map((s) => s.id);
@@ -637,6 +800,7 @@ export async function listTrashOp(db: DbLike, actor: Actor, spaceId?: string) {
         id: schema.scenes.id,
         title: schema.scenes.title,
         spaceId: schema.scenes.spaceId,
+        collectionId: schema.scenes.collectionId,
         deletedAt: schema.scenes.deletedAt,
       })
       .from(schema.scenes)
@@ -650,6 +814,7 @@ export async function listTrashOp(db: DbLike, actor: Actor, spaceId?: string) {
         id: schema.collections.id,
         name: schema.collections.name,
         spaceId: schema.collections.spaceId,
+        parentId: schema.collections.parentId,
         deletedAt: schema.collections.deletedAt,
       })
       .from(schema.collections)
@@ -662,14 +827,29 @@ export async function listTrashOp(db: DbLike, actor: Actor, spaceId?: string) {
       .orderBy(desc(schema.collections.deletedAt))
       .limit(100),
   ]);
+  let shownBoards = boards;
+  let shownFolders = folders;
+  if (hasTokenScope(actor)) {
+    const parents = await folderParents(db, editableSpaces);
+    shownBoards = boards.filter((b) =>
+      isWithinTokenScope(actor, {
+        spaceId: b.spaceId,
+        folderChainIds: chainFrom(parents, b.collectionId),
+        sceneId: b.id,
+      }),
+    );
+    shownFolders = folders.filter((f) =>
+      isWithinTokenScope(actor, { spaceId: f.spaceId, folderChainIds: chainFrom(parents, f.id) }),
+    );
+  }
   return {
-    boards: boards.map((b) => ({
+    boards: shownBoards.map((b) => ({
       id: b.id,
       title: b.title,
       space_id: b.spaceId,
       deleted_at: b.deletedAt?.toISOString(),
     })),
-    folders: folders.map((f) => ({
+    folders: shownFolders.map((f) => ({
       id: f.id,
       name: f.name,
       space_id: f.spaceId,
@@ -688,13 +868,23 @@ export async function restoreItemOp(
   if (actor.scope !== "write") throw new HttpError(403, "this token is read-only");
   if (kind === "scene") {
     const [s] = await db
-      .select({ spaceId: schema.scenes.spaceId, deletedAt: schema.scenes.deletedAt })
+      .select({
+        spaceId: schema.scenes.spaceId,
+        collectionId: schema.scenes.collectionId,
+        deletedAt: schema.scenes.deletedAt,
+      })
       .from(schema.scenes)
       .where(eq(schema.scenes.id, id))
       .limit(1);
     if (!s?.deletedAt) throw new HttpError(404, "deleted board not found");
     const role = await folderRoleFor(db, actor.user, s.spaceId, null);
     if (!role || !canEdit(role)) throw new HttpError(403, "cannot restore this board");
+    const parents = await folderParents(db, [s.spaceId]);
+    await assertInScope(db, actor, {
+      spaceId: s.spaceId,
+      sceneId: id,
+      chain: chainFrom(parents, s.collectionId),
+    });
     await db
       .update(schema.scenes)
       .set({ deletedAt: null, updatedAt: new Date(), updatedBy: actor.user.id })
@@ -709,13 +899,18 @@ export async function restoreItemOp(
     return { ok: true, kind, id };
   }
   const [f] = await db
-    .select({ spaceId: schema.collections.spaceId, deletedAt: schema.collections.deletedAt })
+    .select({
+      spaceId: schema.collections.spaceId,
+      deletedAt: schema.collections.deletedAt,
+    })
     .from(schema.collections)
     .where(eq(schema.collections.id, id))
     .limit(1);
   if (!f?.deletedAt) throw new HttpError(404, "deleted folder not found");
   const role = await folderRoleFor(db, actor.user, f.spaceId, null);
   if (!role || !canEdit(role)) throw new HttpError(403, "cannot restore this folder");
+  const parents = await folderParents(db, [f.spaceId]);
+  await assertInScope(db, actor, { spaceId: f.spaceId, chain: chainFrom(parents, id) });
   await db.update(schema.collections).set({ deletedAt: null }).where(eq(schema.collections.id, id));
   await audit(db, {
     actorType: "user",
@@ -725,4 +920,15 @@ export async function restoreItemOp(
     targetId: id,
   });
   return { ok: true, kind, id };
+}
+
+/** The user's personal space id (404 before their first sign-in). */
+async function personalSpaceOf(db: DbLike, userId: string) {
+  const [space] = await db
+    .select({ id: schema.spaces.id })
+    .from(schema.spaces)
+    .where(and(eq(schema.spaces.type, "personal"), eq(schema.spaces.ownerUserId, userId)))
+    .limit(1);
+  if (!space) throw new HttpError(404, "no personal space yet: sign in to Sabbora once");
+  return space.id;
 }

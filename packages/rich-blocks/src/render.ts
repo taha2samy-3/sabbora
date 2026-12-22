@@ -354,6 +354,7 @@ async function drawImages(root: HTMLElement, options: MarkdownOptions, diagrams:
     if (!r) {
       const span = document.createElement("span");
       span.className = "md-img-blocked";
+      span.dataset.transient = "1"; // maybe not uploaded yet: don't cache this render
       span.textContent = `[image: ${img.alt || "untitled"}]`;
       img.replaceWith(span);
       continue;
@@ -443,6 +444,9 @@ export async function renderMarkdown(source: string, options: MarkdownOptions): 
     await drawImages(root, options, diagrams);
     // light text means a dark board: GitHub's dark code colors
     await highlightCode(root, isLightColor(toHex(options.color)));
+    // a diagram/math error or an image that did not load may be passing (Kroki down, upload
+    // still running): such a render is returned but not cached, so the next one tries again
+    const transient = root.querySelector(".md-diagram-error, [data-transient]") !== null;
     const { body: drawn, height, hotspots } = serialize(root, diagrams);
     const faces = await Promise.all(
       needs.map(
@@ -472,11 +476,13 @@ export async function renderMarkdown(source: string, options: MarkdownOptions): 
       height: h,
       hotspots: hotspots.filter((x) => x.rect.y < h), // spots that were cut can't be clicked
     };
-    if (renderCache.size >= MAX_RENDER_CACHE) {
-      const oldest = renderCache.keys().next().value;
-      if (oldest) renderCache.delete(oldest);
+    if (!transient) {
+      if (renderCache.size >= MAX_RENDER_CACHE) {
+        const oldest = renderCache.keys().next().value;
+        if (oldest) renderCache.delete(oldest);
+      }
+      renderCache.set(cacheKey, rendered);
     }
-    renderCache.set(cacheKey, rendered);
     return rendered;
   } finally {
     root.remove();

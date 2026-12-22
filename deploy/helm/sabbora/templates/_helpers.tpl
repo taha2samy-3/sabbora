@@ -95,6 +95,8 @@ app.kubernetes.io/component: {{ index . 1 }}
   value: {{ .Values.policy.allowMemberCreateGroups | quote }}
 - name: API_TOKEN_MAX_DAYS
   value: {{ .Values.policy.apiTokenMaxDays | quote }}
+- name: MCP_RATE_LIMIT_PER_MIN
+  value: {{ .Values.policy.mcpRateLimitPerMin | quote }}
 - name: TEAMS_ENABLED
   value: {{ .Values.teams.enabled | quote }}
 - name: TEAMS_APP_ID

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BoardQueue, QueueError } from "./queue.ts";
+import { BoardQueue, createPauseStore, QueueError } from "./queue.ts";
 
 describe("BoardQueue", () => {
   it("serializes writes to the same board in FIFO order", async () => {
@@ -46,5 +46,48 @@ describe("BoardQueue", () => {
     await q2.run("b", async () => 1);
     await q2.run("b", async () => 2);
     await expect(q2.run("b", async () => 3)).rejects.toMatchObject({ status: 429 });
+  });
+});
+
+describe("createPauseStore", () => {
+  const fakeKv = () => {
+    const data = new Map<string, string>();
+    return {
+      data,
+      kv: {
+        get: async (k: string) => data.get(k) ?? null,
+        set: async (k: string, v: string) => data.set(k, v),
+        del: async (k: string) => data.delete(k),
+      },
+    };
+  };
+
+  it("shares the pause through Valkey: another replica sees it", async () => {
+    const { kv } = fakeKv();
+    const a = createPauseStore(async () => kv);
+    const b = createPauseStore(async () => kv);
+    await a.set("scn_1", true, "reviewing");
+    expect(await b.get("scn_1")).toMatchObject({ reason: "reviewing" });
+    await b.set("scn_1", false);
+    expect(await a.get("scn_1")).toBeNull();
+  });
+
+  it("falls back to memory without Valkey, or when it fails", async () => {
+    const none = createPauseStore(async () => null);
+    await none.set("scn_2", true);
+    expect(await none.get("scn_2")).not.toBeNull();
+    const broken = createPauseStore(async () => ({
+      get: async () => {
+        throw new Error("down");
+      },
+      set: async () => {
+        throw new Error("down");
+      },
+      del: async () => {
+        throw new Error("down");
+      },
+    }));
+    await broken.set("scn_3", true);
+    expect(await broken.get("scn_3")).not.toBeNull();
   });
 });

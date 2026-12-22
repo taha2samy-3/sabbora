@@ -72,4 +72,24 @@ describe("mergeElements", () => {
     expect(new Set(ids(ab))).toEqual(new Set(ids(ba)));
     expect(ab.elements.find((e) => e.id === "a")?.versionNonce).toBe(3);
   });
+  it("a partial save reorders by fractional index (bring to front in a delta)", () => {
+    const stored = [
+      el("a", 1, { index: "a0" }),
+      el("b", 1, { index: "a1" }),
+      el("c", 1, { index: "a2" }),
+    ];
+    // "a" brought to front: only "a" changed, with an index above "c"
+    const r = mergeElements(stored, [], [el("a", 2, { index: "a3" })], now);
+    expect(ids(r)).toEqual(["b@1", "c@1", "a@2"]);
+  });
+  it("a partial save keeps the stored order when some element has no index", () => {
+    const stored = [el("a", 1, { index: "a0" }), el("b", 1)];
+    const r = mergeElements(stored, [], [el("a", 2, { index: "a5" })], now);
+    expect(ids(r)).toEqual(["a@2", "b@1"]);
+  });
+  it("index order is ASCII, not locale (uppercase sorts before lowercase)", () => {
+    const stored = [el("x", 1, { index: "a0" }), el("y", 1, { index: "Zz" })];
+    const r = mergeElements(stored, [], [el("x", 2, { index: "a0" })], now);
+    expect(ids(r)).toEqual(["y@1", "x@2"]);
+  });
 });

@@ -13,6 +13,16 @@ export type BuiltinTemplate = {
 
 const tag = (els: El[], layer: string) => els.map((e) => withMeta(e, { layer, owner: "ai" }));
 
+type Shape = ReturnType<typeof shape>;
+
+/** A bound arrow between two shapes: both list it in boundElements, so it follows them. */
+export function connect(from: Shape, to: Shape) {
+  const arrow = linear("arrow", { from, to });
+  for (const end of [from, to])
+    end.boundElements = [...(end.boundElements ?? []), { id: arrow.id, type: "arrow" }];
+  return arrow;
+}
+
 export const BUILTIN_TEMPLATES: BuiltinTemplate[] = [
   {
     id: "system_design",
@@ -24,9 +34,9 @@ export const BUILTIN_TEMPLATES: BuiltinTemplate[] = [
       const api = shape("rectangle", ox + 260, oy + 60, 190, 80, { backgroundColor: "#fff4e6" });
       const svc = shape("rectangle", ox + 530, oy + 60, 190, 80, { backgroundColor: "#ebfbee" });
       const db = shape("ellipse", ox + 800, oy + 50, 170, 100, { backgroundColor: "#f3f0ff" });
-      const a1 = linear("arrow", { from: client, to: api });
-      const a2 = linear("arrow", { from: api, to: svc });
-      const a3 = linear("arrow", { from: svc, to: db });
+      const a1 = connect(client, api);
+      const a2 = connect(api, svc);
+      const a3 = connect(svc, db);
       return tag(
         [
           client,
@@ -68,10 +78,10 @@ export const BUILTIN_TEMPLATES: BuiltinTemplate[] = [
           label(ok, "Approve"),
           no,
           label(no, "Reject"),
-          linear("arrow", { from: s, to: p }),
-          linear("arrow", { from: p, to: d }),
-          linear("arrow", { from: d, to: ok }),
-          linear("arrow", { from: d, to: no }),
+          connect(s, p),
+          connect(p, d),
+          connect(d, ok),
+          connect(d, no),
         ] as unknown as El[],
         "flow",
       );

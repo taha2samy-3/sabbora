@@ -15,12 +15,13 @@ import {
   getFolderContextOp,
   getWorkspaceTreeForActor,
   listFoldersForActor,
-  listSpacesForUser,
+  listSpacesForActor,
   listTrashOp,
   moveItemOp,
   renameBoardOp,
   renameFolderOp,
   restoreItemOp,
+  scenesInTokenScope,
   setFolderContextOp,
 } from "../workspace-ops.ts";
 import {
@@ -92,6 +93,9 @@ const atInput = z.object({
 });
 
 export function registerExtraMcpTools(server: McpServer, db: DbLike, actor: Actor, appUrl: string) {
+  /** keeps only boards a scoped token may see (search, backlinks, graph) */
+  const inScope = (ids: string[]) => scenesInTokenScope(db, actor, ids);
+
   // ── Workspace, Spaces, Folders & Paths ──
   server.registerTool(
     "list_spaces",
@@ -100,7 +104,7 @@ export function registerExtraMcpTools(server: McpServer, db: DbLike, actor: Acto
       inputSchema: {},
       annotations: { readOnlyHint: true },
     },
-    async () => run(async () => json(await listSpacesForUser(db, actor.user))),
+    async () => run(async () => json(await listSpacesForActor(db, actor))),
   );
 
   server.registerTool(
@@ -287,7 +291,7 @@ export function registerExtraMcpTools(server: McpServer, db: DbLike, actor: Acto
     },
     async ({ query, limit }) =>
       run(async () => {
-        const hits = await searchContentForUser(db, actor.user, query, limit ?? 30);
+        const hits = await searchContentForUser(db, actor.user, query, limit ?? 30, inScope);
         return json(hits.map((h) => ({ ...h, url: `${appUrl}${h.url}` })));
       }),
   );
@@ -302,7 +306,7 @@ export function registerExtraMcpTools(server: McpServer, db: DbLike, actor: Acto
     async ({ board_id }) =>
       run(async () => {
         await openBoard(db, actor, board_id);
-        return json(await getBacklinksForUser(db, actor.user, board_id));
+        return json(await getBacklinksForUser(db, actor.user, board_id, inScope));
       }),
   );
 
@@ -313,7 +317,7 @@ export function registerExtraMcpTools(server: McpServer, db: DbLike, actor: Acto
       inputSchema: {},
       annotations: { readOnlyHint: true },
     },
-    async () => run(async () => json(await getGraphForUser(db, actor.user))),
+    async () => run(async () => json(await getGraphForUser(db, actor.user, inScope))),
   );
 
   // ── CAD Inspection, Text Fit & Drafting Tools ──
@@ -885,7 +889,7 @@ export function registerExtraMcpTools(server: McpServer, db: DbLike, actor: Acto
     async ({ board_id }) =>
       run(async () => {
         await openBoard(db, actor, board_id);
-        const p = getBoardAiPauseState(board_id);
+        const p = await getBoardAiPauseState(board_id);
         return json({
           board_id,
           paused: Boolean(p),

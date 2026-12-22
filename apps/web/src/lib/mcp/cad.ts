@@ -663,8 +663,21 @@ export function splitMarkdownSections(markdown: string): { title: string; body: 
   const lines = markdown.replace(/\r\n?/g, "\n").split("\n");
   const sections: { title: string; body: string[] }[] = [];
   let current: { title: string; body: string[] } | null = null;
+  // inside a ``` or ~~~ fence a '#' line is code (a shell comment), not a heading
+  let fence: { char: string; len: number } | null = null;
   for (const line of lines) {
-    const h = line.match(/^(#{1,2})\s+(.+)/);
+    const f = line.match(/^ {0,3}(`{3,}|~{3,})/);
+    if (f) {
+      const run = f[1] as string;
+      if (!fence) fence = { char: run.charAt(0), len: run.length };
+      else if (
+        run.charAt(0) === fence.char &&
+        run.length >= fence.len &&
+        !line.slice(f[0].length).trim()
+      )
+        fence = null;
+    }
+    const h = fence || f ? null : line.match(/^(#{1,2})\s+(.+)/);
     if (h) {
       if (current) sections.push(current);
       current = { title: (h[2] ?? "").trim(), body: [line] };

@@ -36,6 +36,7 @@ import {
 import { type El, placeOnTop } from "./elements.ts";
 import { fitWithin, imageSize } from "./image-size.ts";
 import { boardWriteQueue, isBoardAiPaused, QueueError } from "./queue.ts";
+import { restorePlan } from "./restore-plan.ts";
 
 export type Actor = {
   user: { id: string; name: string; email: string; instanceRole: string };
@@ -72,7 +73,7 @@ export async function openBoard(
   }
   if (need !== "view" && actor.scope !== "write")
     throw new HttpError(403, "this token is read-only");
-  if (need !== "view" && isBoardAiPaused(sceneId))
+  if (need !== "view" && (await isBoardAiPaused(sceneId)))
     throw new HttpError(423, "AI edits are currently paused on this board by a user");
   if (need === "edit" && !canEdit(access.role))
     throw new HttpError(
@@ -186,12 +187,16 @@ export async function mutateBoard<R>(
             return { result, broadcast: outgoing, version: row?.version ?? current.version };
           });
         } finally {
-          void aiStatusChanged({
-            sceneId,
-            active: false,
-            queueDepth: Math.max(0, boardWriteQueue.depth(sceneId) - 1),
-            paused: isBoardAiPaused(sceneId),
-          });
+          void isBoardAiPaused(sceneId)
+            .catch(() => false)
+            .then((paused) =>
+              aiStatusChanged({
+                sceneId,
+                active: false,
+                queueDepth: Math.max(0, boardWriteQueue.depth(sceneId) - 1),
+                paused,
+              }),
+            );
         }
       },
       { rateKey: `${actor.tokenId ?? actor.user.id}:${sceneId}` },
@@ -265,22 +270,32 @@ export async function createBoard(
     spaceId = opts.spaceId ?? (await personalSpaceId(db, actor.user.id));
   }
 
+  // a scoped token may not create anything outside its scope: check where we start before any
+  // folder is made (ensureFolderPathOp checks each folder it would create, too)
+  const scoped = Boolean(
+    actor.allowedSpaceIds?.length ||
+      actor.allowedCollectionIds?.length ||
+      actor.allowedSceneIds?.length,
+  );
+  if (scoped) {
+    if (actor.allowedSceneIds?.length)
+      throw new HttpError(403, "this token is limited to existing boards: it can't create boards");
+    if (actor.allowedSpaceIds?.length && !actor.allowedSpaceIds.includes(spaceId))
+      throw new HttpError(403, "this token is scoped to a different space or folder");
+  }
+
   if (opts.folderPath) {
     if (opts.createMissingFolders !== false) {
       const ensured = await ensureFolderPathOp(db, actor, spaceId, opts.folderPath, targetFolderId);
       targetFolderId = ensured.id;
     } else {
-      const found = await findFolderByPath(db, spaceId, opts.folderPath);
+      const found = await findFolderByPath(db, spaceId, opts.folderPath, targetFolderId);
       if (!found) throw new HttpError(404, `folder path "${opts.folderPath}" not found`);
       targetFolderId = found.id;
     }
   }
 
-  if (
-    actor.allowedSpaceIds?.length ||
-    actor.allowedCollectionIds?.length ||
-    actor.allowedSceneIds?.length
-  ) {
+  if (scoped) {
     const chain = await folderChain(db, targetFolderId);
     if (!isWithinTokenScope(actor, { spaceId, folderChainIds: chain })) {
       throw new HttpError(403, "this token is scoped to a different space or folder");
@@ -510,23 +525,28 @@ export async function restoreVersionOp(
       data: current.data,
       actorId: actor.user.id,
     });
+    // versions above the current ones, deletions for newer elements: open editors converge
+    // on the checkpoint instead of saving their newer copies back over it
+    const plan = restorePlan(
+      current.data.elements as El[],
+      current.data.tombstones ?? [],
+      ver.data.elements as El[],
+    );
     const [row] = await tx
       .update(schema.scenes)
       .set({
-        data: ver.data,
+        data: {
+          elements: plan.elements as unknown as SceneElement[],
+          appState: ver.data.appState ?? current.data.appState,
+          tombstones: plan.tombstones,
+        },
         version: sql`${schema.scenes.version} + 1`,
         updatedAt: new Date(),
         updatedBy: actor.user.id,
       })
       .where(eq(schema.scenes.id, sceneId))
       .returning({ version: schema.scenes.version });
-    return {
-      version: row?.version ?? 0,
-      elements: (ver.data.elements as El[]).map((e) => ({
-        ...e,
-        version: ((e.version as number) ?? 1) + 1,
-      })),
-    };
+    return { version: row?.version ?? 0, elements: plan.broadcast };
   });
   await sceneElementsChanged(sceneId, restored.elements);
   void reindexScene(db, sceneId).catch(() => undefined);
