@@ -26,6 +26,7 @@ test("drag and drop: board into a folder, folder into a folder, and back out", a
     .first()
     .dragTo(page.locator(`[data-drop-target="${a}"]`));
   await expect.poll(() => sql(`select collection_id from scenes where id='${sceneId}'`)).toBe(a);
+  await expect(page.locator(`a[href="/s/${sceneId}"]`)).toHaveCount(0);
 
   // folder B → folder A
   await page
@@ -43,6 +44,8 @@ test("drag and drop: board into a folder, folder into a folder, and back out", a
   await expect
     .poll(() => sql(`select coalesce(parent_id,'') from collections where id='${b}'`))
     .toBe("");
+  // the list refreshes after a move: drag only once it shows B gone, or the drop is lost
+  await expect(page.getByTestId("drag-collection").filter({ hasText: "Drag B" })).toHaveCount(0);
   // and the board back out as well
   await page.getByTestId("drag-scene").first().dragTo(page.locator('[data-drop-target="top"]'));
   await expect
