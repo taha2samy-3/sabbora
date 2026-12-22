@@ -12,6 +12,7 @@ import {
   readBody,
   requireApiUser,
 } from "../../../../../../lib/http.ts";
+import { boardEvent } from "../../../../../../lib/live-events.ts";
 import { noteDto, updateNoteSchema, userNames } from "../../../../../../lib/notes.ts";
 
 type Ctx = { params: Promise<{ sceneId: string; noteId: string }> };
@@ -46,6 +47,7 @@ export function PATCH(req: NextRequest, { params }: Ctx) {
       .where(where)
       .returning();
     if (!note) throw new HttpError(404, "not found");
+    void boardEvent(note.sceneId, "notes");
     return Response.json({
       note: noteDto(note, await userNames([note.createdBy, note.updatedBy]), user.id),
     });
@@ -60,6 +62,7 @@ export function DELETE(req: NextRequest, { params }: Ctx) {
       .where(where)
       .returning({ id: schema.sceneNotes.id });
     if (!gone.length) throw new HttpError(404, "not found");
+    void boardEvent((await params).sceneId, "notes");
     return new Response(null, { status: 204 });
   });
 }

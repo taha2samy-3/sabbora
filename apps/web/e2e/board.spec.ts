@@ -1550,3 +1550,77 @@ test("drop .mmd / .puml / .md files on the board: each becomes a block", async (
   await page.screenshot({ path: "e2e/.results/drop-files.png" });
   expect(errors).toEqual([]);
 });
+
+test("one sidebar: library search, sticky notes, comments with replies, presentation", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await loginAs(page, "carol");
+  await page.getByRole("button", { name: "New board" }).click();
+  await page.waitForURL(/\/s\/scn_/);
+  const sceneId = new URL(page.url()).pathname.split("/").pop() ?? "";
+  await expect(page.getByTestId("save-status")).toHaveText("Saved");
+  const count = (where = "true") =>
+    sql(
+      `select count(*) from scenes, jsonb_array_elements(data->'elements') e where id='${sceneId}' and coalesce((e->>'isDeleted')::bool,false)=false and ${where}`,
+    );
+
+  // sticky note: N, click, type
+  await page.mouse.click(700, 500);
+  await page.keyboard.press("n");
+  await page.mouse.click(400, 350);
+  await page.keyboard.type("Ship it");
+  await page.keyboard.press("Escape");
+  await expect
+    .poll(() => count(`e->'customData'->'sabbora'->>'kind'='sticky'`), { timeout: 15_000 })
+    .toBe("1");
+  await expect.poll(() => count(`e->>'text'='Ship it'`)).toBe("1");
+
+  // library: add the note to the library, then find it by its text
+  await page.mouse.click(400, 350);
+  await page.keyboard.press("Alt+L");
+  await page.locator(".library-unit__adder").first().click();
+  await page.getByTestId("library-search-input").fill("ship");
+  await expect(page.getByTestId("library-search-results").getByRole("button")).toHaveCount(1);
+  await page.getByTestId("library-search-input").fill("nothing-like-this");
+  await expect(page.getByTestId("library-search-empty")).toBeVisible();
+
+  // comments: pin on the board, reply, resolve
+  await page.getByTestId("sidebar-tab-comments").click();
+  await page.getByTestId("comment-add").click();
+  await page.mouse.click(250, 500);
+  await page.getByTestId("comment-input").fill("Is this final?");
+  await page.getByTestId("comment-draft").getByRole("button", { name: "Comment" }).click();
+  await expect(page.getByTestId("comment-thread")).toHaveCount(1);
+  await expect(page.getByTestId("comment-pin")).toHaveCount(1);
+  await page.getByTestId("comment-reply").fill("Yes");
+  await page.getByRole("button", { name: "Reply", exact: true }).click();
+  await expect(page.getByTestId("comment")).toHaveCount(2);
+  expect(
+    sql(
+      `select count(*) from comments c join comment_threads t on t.id=c.thread_id where t.scene_id='${sceneId}'`,
+    ),
+  ).toBe("2");
+  await page.getByTestId("comment-resolve").click();
+  await expect(page.getByTestId("comment-pin")).toHaveCount(0);
+  await expect
+    .poll(() =>
+      sql(
+        `select count(*) from comment_threads where scene_id='${sceneId}' and resolved_at is not null`,
+      ),
+    )
+    .toBe("1");
+
+  // presentation: a frame from the selection, present, leave with Esc
+  await page.mouse.click(400, 350);
+  await page.getByTestId("sidebar-tab-presentation").click();
+  await page.getByTestId("frame-from-selection").click();
+  await expect(page.getByTestId("slide")).toHaveCount(1);
+  await page.getByTestId("present-start").click();
+  await expect(page.getByTestId("present-counter")).toHaveText("1 / 1");
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("present-bar")).toHaveCount(0);
+  await expect.poll(() => count(`e->>'type'='frame'`)).toBe("1");
+  expect(errors).toEqual([]);
+});

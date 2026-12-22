@@ -15,7 +15,7 @@ Commit-by-commit details are in [CHANGELOG](CHANGELOG.md), individual tasks in [
 | #3, #4 | AI workspace, delta saves, CAD tools, realtime catch-up | ✅ Merged ([ADR 0042](decisions/0042-ai-workspace-delta-saves-cad.md)) |
 | #5 `fix/review-pr3-pr4` | 17 review fixes | ✅ Merged |
 | #6 `fix/md-editor-blur` | Markdown editor closing at once in dev | ✅ Merged |
-| `feat/mcp-libraries` | Libraries + logos over MCP, one sidebar, library search, sticky notes | ⏳ Open |
+| `feat/mcp-libraries` | Libraries + logos over MCP, one sidebar, library search, sticky notes, comments, presentation | ⏳ Open |
 
 Releases: v0.1.0, v0.2.0, v0.3.0 (images and Helm chart on GHCR, created with `scripts/release.sh`).
 
@@ -57,7 +57,9 @@ Releases: v0.1.0, v0.2.0, v0.3.0 (images and Helm chart on GHCR, created with `s
 | MCP space and prompts (P3.7) | Bounds, free spots and boxes in answers, placement beside elements, `add_explanation`, and three workflow prompts | [ADR 0039](decisions/0039-mcp-layout-and-prompts.md) |
 | AI workspace (P3.7, P3.3) | Folders, rules, trash, search and graph, checkpoints, CAD layout tools, templates, SVG, AI queue and pause, delta saves | [ADR 0042](decisions/0042-ai-workspace-delta-saves-cad.md), [ADR 0040](decisions/0040-review-fixes-token-scope-and-saves.md) |
 | Libraries and logos (P3.5) | Per-person library on the server, catalog installs, MCP library tools, Iconify logos, arrow labels | [ADR 0041](decisions/0041-excalidraw-libraries.md) |
-| One sidebar (P3.5) | Search · Library (with search) · Notes, one toggle, sticky notes tool | [plan 0001](plans/0001-sidebar-like-excalidraw.md) |
+| One sidebar (P3.5) | Search · Library (with search) · Comments · Notes · Presentation, one toggle, sticky notes tool | [plan 0001](plans/0001-sidebar-like-excalidraw.md) |
+| Comments (P3.4) | Threads on elements or spots, replies, mentions, resolve, live; MCP tools | [ADR 0043](decisions/0043-comments-and-presentation.md) |
+| Presentation (P3.5) | Frames as slides, reorder, full-screen present mode; MCP tools | ADR 0043 |
 
 ## How We Test
 
@@ -90,8 +92,10 @@ Releases: v0.1.0, v0.2.0, v0.3.0 (images and Helm chart on GHCR, created with `s
 
 ### Plan 0001 (sidebar)
 - [x] Step 1: one sidebar, library search, Notes tab, sticky notes.
-- [ ] Step 2: Comments (threads, replies, mentions, resolve).
-- [ ] Step 3: Presentation (frames as slides).
+- [x] Step 2: Comments (threads, replies, mentions, resolve).
+- [x] Step 3: Presentation (frames as slides).
+- [ ] Notifications for @mentions (in-app, email, Teams).
+- [ ] "Follow me" while presenting.
 
 ### UI
 - [ ] Migrate older views with hand-written classes (`notes-panel`, `markdown-blocks`) to `ui.tsx` over time.
@@ -108,8 +112,8 @@ Releases: v0.1.0, v0.2.0, v0.3.0 (images and Helm chart on GHCR, created with `s
 |---|---|---|
 | Auth security review | CSRF, session fixation, and rate limiting on the OIDC callback | P0.10 |
 | Version history | Checkpoints exist over MCP (ADR 0042); a UI to browse and restore is missing | P3.3 |
-| Comments | Threads, mentions, notifications: plan 0001 step 2 | P3.4 |
-| Presentation | Frames as slides: plan 0001 step 3 (libraries and templates are done) | P3.5 |
+| Comment notifications | Comments are done (ADR 0043); notifying mentioned people is left | P3.4 |
+| Presentation extras | Present mode is done (ADR 0043); "Follow me" is left | P3.5 |
 | Markdown M2, Links L2, Diagrams D2 | Second part of the specs | P3.6 |
 | Worker & server-side thumbnails | `apps/worker` with BullMQ | P1.5 (deferred) |
 | Enterprise | Multiple IdPs, SCIM, admin console, retention, backup | Phase 4 |

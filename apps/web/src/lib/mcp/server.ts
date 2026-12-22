@@ -31,6 +31,7 @@ import {
   snap,
   withMeta,
 } from "./cad.ts";
+import { registerCollabMcpTools } from "./collab-tools.ts";
 import {
   bump,
   type El,
@@ -87,7 +88,11 @@ Content & prompts
   place_library_items / place_icons answer anchor_id per copy: connect them with add_shapes
   arrows using from_id / to_id (labelled with what flows). Size icons alike (≈80-120 px) and
   give each a caption (label) saying its role, e.g. "orders queue · StatefulSet".
-- Prompts: explain_with_drawings, draw_architecture, draw_with_icons, review_board.`;
+- Comments: list_comments shows review threads; answer with reply_comment, resolve_comment when
+  done, add_comment to ask or point at an element. Notes (add_note) are for longer documents.
+- Presentation: every frame is a slide (create_frame); list_slides / reorder_slides set the order.
+- Prompts: explain_with_drawings, draw_architecture, draw_with_icons, review_board,
+  answer_comments, make_presentation.`;
 
 const color = z
   .string()
@@ -1289,6 +1294,7 @@ export function buildMcpServer(actor: Actor) {
   // Register workspace, CAD, SVG/image asset, layer, template, checkpoint & Markdown I/O tools
   registerExtraMcpTools(server, db, actor, appUrl);
   registerLibraryMcpTools(server, db, actor);
+  registerCollabMcpTools(server, db, actor);
 
   // Prompts: ready workflows ("skills") a client can offer
   const prompt = (txt: string) => ({
@@ -1394,6 +1400,41 @@ are plain shapes.`),
 1. get_board(detail='cad'), inspect_layout, and get_board_image if helpful.
 2. For each finding, add_note linked to the elements it is about (element_ids), with color levels: red Critical, orange High, yellow Warning, blue Info, teal Tip.
 3. Don't move or change the drawing unless asked. Finish with a concise summary.`),
+  );
+
+  server.registerPrompt(
+    "answer_comments",
+    {
+      title: "Answer the open comments on a board",
+      description: "Read the open review threads, answer each one, fix what is asked when allowed.",
+      argsSchema: { board_id: z.string() },
+    },
+    ({ board_id }) =>
+      prompt(`Answer the open comments on board ${board_id}.
+
+1. list_comments, then get_board(detail='cad') to see the elements each thread points at.
+2. For each thread: reply_comment with a short, concrete answer. If it asks for a change you can make (and you may edit), make it, then say what you changed.
+3. resolve_comment only threads whose question is fully answered; leave the rest open.
+4. Finish with a summary: answered, changed, still open.`),
+  );
+
+  server.registerPrompt(
+    "make_presentation",
+    {
+      title: "Turn a board into a presentation",
+      description: "Group a board into frames (slides) in a sensible order, ready to present.",
+      argsSchema: {
+        board_id: z.string(),
+        story: z.string().optional().describe("what the talk should tell, in order"),
+      },
+    },
+    ({ board_id, story }) =>
+      prompt(`Make a presentation from board ${board_id}${story ? `, telling: ${story}` : ""}.
+
+1. get_board(detail='cad') and list_slides to see what is there and which frames exist.
+2. Plan 3-8 slides: a title slide, then one idea per slide. Each slide is a 16:9 frame (e.g. 1600x900) made with create_frame around the elements it shows; add short titles with add_shapes text where needed. Keep frames apart (no overlap).
+3. reorder_slides in talk order and name frames clearly ("1 · Overview").
+4. Tell the user to open the Presentation tab and press Present (arrows to move, Esc to leave).`),
   );
 
   return server;

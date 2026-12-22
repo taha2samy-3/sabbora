@@ -434,3 +434,24 @@ body[data-md-block-selected="true"] .excalidraw .HintViewer::after {
   font-size: 0.6875rem;
   color: var(--text-primary-color);
 }
+
+/* placing a comment pin: Excalidraw sets the canvas cursor inline, so only !important wins */
+body[data-comment-placing="true"] .excalidraw canvas {
+  /* biome-ignore lint/complexity/noImportantStyles: overrides Excalidraw's inline cursor */
+  cursor: crosshair !important;
+}
+
+/* presenting (plan 0001 step 3): only the slide and the bottom bar */
+body[data-presenting="true"] [data-testid="minimap"],
+body[data-presenting="true"] [data-testid="note-marker"],
+body[data-presenting="true"] [data-testid="comment-pin"],
+body[data-presenting="true"] .excalidraw .layer-ui__wrapper__footer,
+body[data-presenting="true"] .excalidraw .layer-ui__wrapper__top-right,
+body[data-presenting="true"] .excalidraw .main-menu-trigger {
+  display: none;
+}
+/* biome-ignore lint/style/noDescendingSpecificity: our slide thumbnails, unrelated to the earlier rules */
+.sab-slide-thumb svg {
+  max-width: 100%;
+  max-height: 100%;
+}

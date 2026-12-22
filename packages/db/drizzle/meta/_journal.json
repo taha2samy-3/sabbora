@@ -57,6 +57,13 @@
       "when": 1797949454426,
       "tag": "0007_user_libraries",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797952383970,
+      "tag": "0008_comments",
+      "breakpoints": true
     }
   ]
 }

@@ -69,8 +69,8 @@ Decisions are recorded in [../decisions/](../decisions/), and specs in [../specs
 | P3.1 | Shared Spaces + folders + inheritance + group→space mapping | ⬜ |
 | P3.2 | "Who has access" + live permission changes | ⬜ |
 | P3.3 | Version history | 🟨 checkpoints and restore over MCP ([ADR 0042](../decisions/0042-ai-workspace-delta-saves-cad.md)); no UI yet |
-| P3.4 | Comments + mentions + notifications (email via SMTP) | ⬜ planned ([plan 0001](../plans/0001-sidebar-like-excalidraw.md) step 2) |
-| P3.5 | Libraries + templates + presentation mode | 🟨 libraries, logos, templates, sidebar and sticky notes done ([ADR 0041](../decisions/0041-excalidraw-libraries.md), [plan 0001](../plans/0001-sidebar-like-excalidraw.md)); presentation planned |
+| P3.4 | Comments + mentions + notifications (email via SMTP) | 🟨 comments and mentions done ([ADR 0043](../decisions/0043-comments-and-presentation.md)); notifications left |
+| P3.5 | Libraries + templates + presentation mode | 🟨 libraries, logos, templates, sidebar, sticky notes and presentation done ([ADR 0041](../decisions/0041-excalidraw-libraries.md), [ADR 0043](../decisions/0043-comments-and-presentation.md)); "Follow me" left |
 | P3.6 | Markdown M2, Links L2, and Diagrams D2 (Kroki) | ⬜ |
 | P3.7 | **MCP server + personal access tokens:** AI assistants authenticate with a token to draw, edit, upload images, and write Markdown, Mermaid, PlantUML, and notes | ✅ [ADR 0034](../decisions/0034-mcp-and-tokens.md), [0039](../decisions/0039-mcp-layout-and-prompts.md) |
 

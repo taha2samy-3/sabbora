@@ -261,12 +261,20 @@ export function NotesPanel({
   useEffect(() => () => cancelPick.current?.(), []);
 
   useEffect(() => {
-    call<{ notes: NoteDto[]; legend: NoteLegend }>(base, "GET")
-      .then((r) => {
-        setNotes(r.notes);
-        setLegend(r.legend);
-      })
-      .catch((e) => setError((e as Error).message));
+    const load = () =>
+      call<{ notes: NoteDto[]; legend: NoteLegend }>(base, "GET")
+        .then((r) => {
+          setNotes(r.notes);
+          setLegend(r.legend);
+        })
+        .catch((e) => setError((e as Error).message));
+    void load();
+    // someone else changed the notes (realtime "board-event")
+    const onEvent = (e: Event) => {
+      if ((e as CustomEvent<{ kind?: string }>).detail?.kind === "notes") void load();
+    };
+    window.addEventListener("sab:board-event", onEvent);
+    return () => window.removeEventListener("sab:board-event", onEvent);
   }, [base]);
   useEffect(() => onCount(notes.length), [notes.length, onCount]);
 

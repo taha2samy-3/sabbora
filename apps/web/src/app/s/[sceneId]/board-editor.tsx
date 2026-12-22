@@ -14,6 +14,8 @@ import {
   CloudCheck,
   Eye,
   Loader2,
+  MessageCircle,
+  MonitorPlay,
   PanelRight,
   Pencil,
   Share2,
@@ -30,11 +32,13 @@ import { ShareButton } from "../../share/share-dialog.tsx";
 import { renameBoard } from "../../spaces/actions.ts";
 import { button, initials } from "../../ui.tsx";
 import { goToElement } from "./board-links.ts";
+import { CommentsPanel } from "./comments/comments-panel.tsx";
 import { ConnectionPoints } from "./connection-points.tsx";
 import { useLive } from "./live.ts";
 import { MarkdownBlocks } from "./markdown/markdown-blocks.tsx";
 import { Minimap } from "./minimap.tsx";
 import { NotesPanel } from "./notes/notes-panel.tsx";
+import { PresentationPanel } from "./presentation/presentation-panel.tsx";
 import { smoothZoom } from "./smooth-zoom.ts";
 import { StickyNotes } from "./sticky-notes.tsx";
 
@@ -152,6 +156,11 @@ export function BoardEditor(props: Props) {
   const [sidebarTab, setSidebarTab] = useState<string | null>(null);
   const lastTab = useRef("library");
   const [notesHost, setNotesHost] = useState<HTMLDivElement | null>(null);
+  const [commentsHost, setCommentsHost] = useState<HTMLDivElement | null>(null);
+  const [commentCount, setCommentCount] = useState(0);
+  const [slidesHost, setSlidesHost] = useState<HTMLDivElement | null>(null);
+  const [stage, setStage] = useState<HTMLDivElement | null>(null);
+  const [presenting, setPresenting] = useState(false);
   // docked by default: an undocked sidebar closes on any click on the board, which would get in
   // the way of linking a note to an element. The pin button changes it, remembered per browser.
   const [docked, setDocked] = useState(
@@ -171,6 +180,10 @@ export function BoardEditor(props: Props) {
   );
   const setNotesOpen = useCallback(
     (open: boolean) => openSidebar(open ? "notes" : null),
+    [openSidebar],
+  );
+  const setCommentsOpen = useCallback(
+    (open: boolean) => openSidebar(open ? "comments" : null),
     [openSidebar],
   );
   const [noteCount, setNoteCount] = useState(0);
@@ -530,11 +543,18 @@ export function BoardEditor(props: Props) {
   // zoom buttons/shortcuts scale the cached drawing and re-draw once when the zoom settles
   useEffect(() => (editorApi ? smoothZoom(editorApi) : undefined), [editorApi]);
 
-  // Alt+L opens the library and Alt+N the notes (again closes); Ctrl+F stays Excalidraw's search
+  // Alt+L opens the library, Alt+C the comments and Alt+N the notes (again closes); Ctrl+F stays Excalidraw's search
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
-      const tab = e.code === "KeyL" ? "library" : e.code === "KeyN" ? "notes" : null;
+      const tab =
+        e.code === "KeyL"
+          ? "library"
+          : e.code === "KeyN"
+            ? "notes"
+            : e.code === "KeyC"
+              ? "comments"
+              : null;
       if (!tab) return;
       const t = e.target as HTMLElement | null;
       if (t?.closest("input, textarea, [contenteditable='true']")) return;
@@ -771,7 +791,7 @@ export function BoardEditor(props: Props) {
           // Excalidraw keeps its sidebar open when a click lands on a .sidebar-trigger
           aria-pressed={sidebarTab !== null}
           aria-label={sidebarTab ? "Close sidebar" : "Open sidebar"}
-          title="Library, notes and search (Alt+L, Alt+N, Ctrl+F)"
+          title="Library, comments, notes and search (Alt+L, Alt+C, Alt+N, Ctrl+F)"
           onClick={() => openSidebar(sidebarTab ? null : lastTab.current)}
           className={button(
             "ghost",
@@ -780,12 +800,12 @@ export function BoardEditor(props: Props) {
           )}
         >
           <PanelRight className="h-4 w-4" aria-hidden />
-          {noteCount ? (
+          {noteCount + commentCount ? (
             <span
               className="absolute -top-1 -end-1 min-w-4 rounded-full bg-brand px-1 text-center text-[10px] leading-4 text-white"
-              title={`${noteCount} notes`}
+              title={`${commentCount} open comments, ${noteCount} notes`}
             >
-              {noteCount}
+              {noteCount + commentCount}
             </span>
           ) : null}
         </button>
@@ -797,13 +817,13 @@ export function BoardEditor(props: Props) {
           />
         )}
       </header>
-      <div className="relative min-h-0 flex-1">
+      <div ref={setStage} className="relative min-h-0 flex-1 bg-surface">
         <Excalidraw
           excalidrawAPI={(api) => void onApi(api)}
           initialData={initialData}
           onChange={onChange}
           theme={dark ? "dark" : "light"}
-          viewModeEnabled={!canEdit}
+          viewModeEnabled={!canEdit || presenting}
           isCollaborating={others.length > 0}
           onPointerUpdate={live.onPointerUpdate}
           generateLinkForSelection={linkForSelection}
@@ -831,12 +851,36 @@ export function BoardEditor(props: Props) {
               }}
             >
               <mod.DefaultSidebar.TabTriggers>
-                <mod.Sidebar.TabTrigger tab="notes" title="Notes" data-testid="sidebar-tab-notes">
+                <mod.Sidebar.TabTrigger
+                  tab="comments"
+                  title="Comments (Alt+C)"
+                  data-testid="sidebar-tab-comments"
+                >
+                  <MessageCircle className="h-4 w-4" aria-hidden />
+                </mod.Sidebar.TabTrigger>
+                <mod.Sidebar.TabTrigger
+                  tab="notes"
+                  title="Notes (Alt+N)"
+                  data-testid="sidebar-tab-notes"
+                >
                   <StickyNote className="h-4 w-4" aria-hidden />
+                </mod.Sidebar.TabTrigger>
+                <mod.Sidebar.TabTrigger
+                  tab="presentation"
+                  title="Presentation"
+                  data-testid="sidebar-tab-presentation"
+                >
+                  <MonitorPlay className="h-4 w-4" aria-hidden />
                 </mod.Sidebar.TabTrigger>
               </mod.DefaultSidebar.TabTriggers>
               <mod.Sidebar.Tab tab="notes" className="sab-notes-tab">
                 <div ref={setNotesHost} className="h-full min-h-0" />
+              </mod.Sidebar.Tab>
+              <mod.Sidebar.Tab tab="comments" className="sab-notes-tab">
+                <div ref={setCommentsHost} className="h-full min-h-0" />
+              </mod.Sidebar.Tab>
+              <mod.Sidebar.Tab tab="presentation" className="sab-notes-tab">
+                <div ref={setSlidesHost} className="h-full min-h-0" />
               </mod.Sidebar.Tab>
             </mod.DefaultSidebar>
           )}
@@ -867,6 +911,29 @@ export function BoardEditor(props: Props) {
             onOpenChange={setNotesOpen}
             host={notesHost}
             onCount={setNoteCount}
+          />
+        )}
+        {editorApi && (
+          <CommentsPanel
+            api={editorApi}
+            sceneId={sceneId}
+            canComment={canComment}
+            canEdit={canEdit}
+            open={sidebarTab === "comments"}
+            onOpenChange={setCommentsOpen}
+            host={commentsHost}
+            onCount={setCommentCount}
+          />
+        )}
+        {editorApi && mod && (
+          <PresentationPanel
+            api={editorApi}
+            mod={mod}
+            canEdit={canEdit}
+            open={sidebarTab === "presentation"}
+            host={slidesHost}
+            stage={stage}
+            onPresentingChange={setPresenting}
           />
         )}
         {removed && (

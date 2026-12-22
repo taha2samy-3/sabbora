@@ -1,6 +1,6 @@
 # Plan 0001: One sidebar like the original Excalidraw (Search · Library · Notes · Presentation)
 
-- **Status:** Step 1 done (one sidebar, library search, Notes inside). Comments and Presentation planned.
+- **Status:** Steps 1–3 done: one sidebar, library search, Notes, **Comments**, **Presentation**, sticky notes ([ADR 0043](../decisions/0043-comments-and-presentation.md)). Left: mention notifications, "Follow me", step 4.
 - **Date:** 2026-12-22
 - **Related:**
   - [ADR 0041](../decisions/0041-excalidraw-libraries.md) (libraries on the server)
@@ -50,7 +50,7 @@ The board should feel like the original Excalidraw:
 - **Server:** `GET /api/library` now also returns `sources` (item id → library name), so searching "IT Logos" finds that library's items.
 - **e2e:** tests open notes through `openNotes()` (toggle, then the Notes tab).
 
-## 4. Step 2: Comments (threads) — **high value**
+## 4. Step 2: Comments (threads) — **high value** ✅ done (notifications for mentions left)
 **Why it matters:** this is the main thing people use in a shared board for review ("is this the right size?", "approved ✅").
 - **What notes don't cover:** they're good for documents, but missing:
   - replies;
@@ -86,7 +86,7 @@ The board should feel like the original Excalidraw:
 
 **Size:** medium–large (a table, an API, realtime, UI). **Risk:** low; it builds on notes and realtime, which exist.
 
-## 5. Step 3: Presentation — **medium value**
+## 5. Step 3: Presentation — **medium value** ✅ done ("Follow me" left)
 **Why it matters:** "present the board in a meeting" is common for architecture reviews and demos.
 - Frames already exist, and `create_frame` already calls them slides, so most of the work is UI.
 - It matters less than comments: people can already zoom to a frame by hand.
@@ -106,6 +106,11 @@ The board should feel like the original Excalidraw:
 
 **Size:** medium. **Risk:** medium (view and zen mode with our overlays: Markdown blocks, minimap, markers).
 
+## 5b. Sticky notes ✅ (done)
+- A toolbar tool (N, after Markdown) like the original's: a click drops a 200×200 yellow note with the date in its corner and starts typing.
+- It's plain Excalidraw underneath: a filled rectangle with bound text, grouped with the date text (`customData.sabbora.kind = "sticky"`).
+- Double-click types in it straight away, where Excalidraw would first enter the group.
+
 ## 6. Step 4 (optional): library extras
 - "Get libraries" inside the Library tab: the public catalog through our server (`/api/library/catalog`), with an "Add" button.
 - "Logos" in the search results: the Iconify search the MCP uses (`search_icons`), placed as an image.
@@ -114,6 +119,7 @@ The board should feel like the original Excalidraw:
 | Step | Value | Size | Status |
 |---|---|---|---|
 | 1. One sidebar + library search + Notes tab | High | Medium | ✅ done |
-| 2. Comments (threads) | **High** | Medium–large | Next |
-| 3. Presentation | Medium | Medium | After comments |
+| 2. Comments (threads) | **High** | Medium–large | ✅ done (mention notifications next) |
+| 3. Presentation | Medium | Medium | ✅ done ("Follow me" next) |
+| Sticky notes (N) | Medium | Small | ✅ done |
 | 4. Library extras | Low–medium | Small | Optional |

@@ -7,6 +7,7 @@ export const SESSION_REVOKED_CHANNEL = "session:revoked";
 export const SCENE_ELEMENTS_CHANNEL = "sab:scene-elements";
 export const AI_STATUS_CHANNEL = "sab:ai-status";
 export const API_TOKEN_REVOKED_CHANNEL = "sab:api-token-revoked";
+export const BOARD_EVENT_CHANNEL = "sab:board-event";
 
 export type AiStatusPayload = {
   sceneId: string;
@@ -47,4 +48,10 @@ export async function aiStatusChanged(payload: AiStatusPayload) {
 export async function apiTokenRevoked(tokenId: string) {
   const v = await valkey();
   await v?.publish(API_TOKEN_REVOKED_CHANNEL, tokenId).catch(() => undefined);
+}
+
+/** comments or notes on a board changed: open editors fetch them again (plan 0001) */
+export async function boardEvent(sceneId: string, kind: "comments" | "notes") {
+  const v = await valkey();
+  await v?.publish(BOARD_EVENT_CHANNEL, JSON.stringify({ sceneId, kind })).catch(() => undefined);
 }
