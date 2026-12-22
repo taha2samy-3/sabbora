@@ -1581,7 +1581,8 @@ test("one sidebar: library search, sticky notes, comments with replies, presenta
   // library: add the note to the library, then find it by its text
   await page.mouse.click(400, 350);
   await page.keyboard.press("Alt+L");
-  await page.locator(".library-unit__adder").first().click();
+  // the "+" itself pulses forever and takes no clicks: click its tile
+  await page.locator(".library-unit:has(.library-unit__adder)").first().click();
   await page.getByTestId("library-search-input").fill("ship");
   await expect(page.getByTestId("library-search-results").getByRole("button")).toHaveCount(1);
   await page.getByTestId("library-search-input").fill("nothing-like-this");
