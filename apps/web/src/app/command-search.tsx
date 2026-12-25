@@ -3,6 +3,7 @@
 // Uses /api/search (keyset-paginated with full access checks and Arabic + English support).
 import {
   CalendarDays,
+  CheckSquare,
   FilePlus2,
   FileText,
   GraduationCap,
@@ -14,6 +15,7 @@ import {
   Plus,
   Search,
   StickyNote,
+  Tags,
   Type,
   X,
 } from "lucide-react";
@@ -167,6 +169,20 @@ export function CommandSearch({ compact = false, currentSceneId, onJumpSameBoard
       detail: "Daily SM-2 flashcards",
       Icon: GraduationCap,
       run: async () => router.push("/review"),
+    },
+    {
+      id: "tasks",
+      label: "Open Tasks aggregator",
+      detail: "All unchecked checkboxes across Docs",
+      Icon: CheckSquare,
+      run: async () => router.push("/tasks"),
+    },
+    {
+      id: "properties",
+      label: "Open Properties & Tags manager",
+      detail: "Audit, rename, and merge tags globally",
+      Icon: Tags,
+      run: async () => router.push("/properties"),
     },
     {
       id: "theme",
