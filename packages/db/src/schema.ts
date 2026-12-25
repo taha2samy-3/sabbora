@@ -667,3 +667,77 @@ export const embedLinks = pgTable(
     index("embed_links_scene_idx").on(t.sceneId),
   ],
 );
+
+// ── Phase 5: PDF++ library, Smart Connections embeddings & Spaced Repetition ──
+
+/** Reference PDFs stored in SeaweedFS with page-level deep-link annotations. */
+export const pdfDocuments = pgTable(
+  "pdf_documents",
+  {
+    id: text("id").primaryKey(),
+    spaceId: text("space_id")
+      .notNull()
+      .references(() => spaces.id, { onDelete: "cascade" }),
+    collectionId: text("collection_id").references(() => collections.id, { onDelete: "set null" }),
+    title: text("title").notNull(),
+    storageKey: text("storage_key").notNull(),
+    sizeBytes: integer("size_bytes").notNull(),
+    createdBy: text("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+    deletedAt: ts("deleted_at"),
+  },
+  (t) => [index("pdf_documents_space_idx").on(t.spaceId)],
+);
+
+/** Page-level highlight/citation annotations on a reference PDF. */
+export const pdfAnnotations = pgTable(
+  "pdf_annotations",
+  {
+    id: text("id").primaryKey(),
+    pdfId: text("pdf_id")
+      .notNull()
+      .references(() => pdfDocuments.id, { onDelete: "cascade" }),
+    page: integer("page").notNull(),
+    quote: text("quote").notNull().default(""),
+    note: text("note").notNull().default(""),
+    color: text("color").notNull().default("amber"),
+    createdBy: text("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => [index("pdf_annotations_pdf_page_idx").on(t.pdfId, t.page)],
+);
+
+/** Semantic vectors stored as double precision[] (works on stock Postgres 17 without pgvector). */
+export const docEmbeddings = pgTable("doc_embeddings", {
+  sceneId: text("scene_id")
+    .primaryKey()
+    .references(() => scenes.id, { onDelete: "cascade" }),
+  model: text("model").notNull(),
+  vector: doublePrecision("vector").array().notNull(),
+  contentHash: text("content_hash").notNull(),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+});
+
+/** SM-2 spaced repetition flashcards extracted from `#review` docs. */
+export const reviewCards = pgTable(
+  "review_cards",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    sceneId: text("scene_id").references(() => scenes.id, { onDelete: "cascade" }),
+    front: text("front").notNull(),
+    back: text("back").notNull(),
+    easeFactor: doublePrecision("ease_factor").notNull().default(2.5),
+    intervalDays: integer("interval_days").notNull().default(0),
+    repetitions: integer("repetitions").notNull().default(0),
+    dueAt: ts("due_at").notNull().defaultNow(),
+    updatedAt: ts("updated_at").notNull().defaultNow(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex("review_cards_user_scene_front_uq").on(t.userId, t.sceneId, t.front),
+    index("review_cards_user_due_idx").on(t.userId, t.dueAt),
+  ],
+);

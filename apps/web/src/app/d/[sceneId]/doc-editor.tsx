@@ -28,6 +28,7 @@ import { LocalGraphWidget } from "../../s/[sceneId]/local-graph.tsx";
 import { ShareButton } from "../../share/share-dialog.tsx";
 import { button, cx, inputClass, selectSmClass } from "../../ui.tsx";
 import { DocPreview } from "./doc-preview.tsx";
+import { SmartRelatedWidget } from "./related-widget.tsx";
 
 type ViewMode = "edit" | "split" | "read";
 type SaveState = "saved" | "unsaved" | "saving" | "conflict" | "error" | "readonly";
@@ -411,6 +412,7 @@ export function DocEditor({
               ))}
             </ul>
             <LocalGraphWidget sceneId={sceneId} />
+            <SmartRelatedWidget sceneId={sceneId} />
           </aside>
         )}
       </div>

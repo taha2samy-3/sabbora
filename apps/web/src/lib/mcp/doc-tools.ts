@@ -5,10 +5,11 @@ import "server-only";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { type DbLike, schema } from "@sabbora/db";
 import { canEdit, newId } from "@sabbora/shared";
-import { and, asc, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
-import { collectionInSpace, folderRoleFor } from "../access.ts";
+import { batchScenesForUser, collectionInSpace, folderRoleFor } from "../access.ts";
 import { extractHeadings, extractTransclusions, patchDocSection } from "../doc-core.ts";
+import { cosineSimilarity, localEmbed } from "../embeddings.ts";
 import { buildSummaryMd } from "../graph-core.ts";
 import { HttpError } from "../http.ts";
 import { reindexScene } from "../search-index.ts";
@@ -365,6 +366,65 @@ export function registerDocMcpTools(server: McpServer, db: DbLike, actor: Actor,
             markdown: r.kind === "doc" ? (r.docMd ?? "") : `![[board:${r.id}]]`,
           })),
         });
+      }),
+  );
+
+  server.registerTool(
+    "find_related",
+    {
+      description:
+        "Find semantically related Docs and Boards (Smart Connections) using cosine similarity over normalized Arabic/English content.",
+      inputSchema: {
+        scene_id: z.string().optional(),
+        query: z.string().max(2000).optional(),
+        limit: z.number().int().min(1).max(20).default(6),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ scene_id, query, limit }) =>
+      run(async () => {
+        let seedText = query?.trim() ?? "";
+        if (scene_id) {
+          const opened = await openBoard(db, actor, scene_id);
+          seedText =
+            opened.scene.kind === "doc"
+              ? `${opened.scene.title}\n${opened.scene.docMd ?? ""}`
+              : opened.scene.title;
+        }
+        if (!seedText) throw new HttpError(400, "provide scene_id or query");
+        const seedVec = localEmbed(seedText);
+        const candidates = await db
+          .select({
+            id: schema.scenes.id,
+            title: schema.scenes.title,
+            kind: schema.scenes.kind,
+            docMd: schema.scenes.docMd,
+          })
+          .from(schema.scenes)
+          .where(isNull(schema.scenes.deletedAt))
+          .orderBy(desc(schema.scenes.updatedAt))
+          .limit(80);
+        const accessMap = await batchScenesForUser(
+          db,
+          actor.user,
+          candidates.map((c) => c.id),
+        );
+        const hits = candidates
+          .filter((c) => c.id !== scene_id && accessMap.has(c.id))
+          .map((c) => {
+            const score = cosineSimilarity(seedVec, localEmbed(`${c.title}\n${c.docMd ?? ""}`));
+            return {
+              id: c.id,
+              kind: c.kind,
+              title: c.title,
+              score: Number(score.toFixed(3)),
+              url: `${appUrl}/${c.kind === "doc" ? "d" : "s"}/${c.id}`,
+            };
+          })
+          .filter((h) => h.score > 0.05)
+          .sort((a, b) => b.score - a.score)
+          .slice(0, limit);
+        return json({ results: hits });
       }),
   );
 }

@@ -85,6 +85,13 @@
       "when": 1798236000000,
       "tag": "0011_workshop_and_embeds",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1798240000000,
+      "tag": "0012_pdfs_and_embeddings",
+      "breakpoints": true
     }
   ]
 }
