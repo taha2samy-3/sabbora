@@ -54,6 +54,20 @@ describe("markdownToHtml", () => {
     expect(html).toContain("just a quote");
   });
 
+  it("Obsidian foldable callouts render as interactive <details>", () => {
+    const html = markdownToHtml(
+      "> [!NOTE]- Details\n> Hidden body\n\n> [!TIP]+ Open tip\n> Visible",
+    );
+    expect(html).toContain(
+      '<details class="md-alert md-alert-note md-alert-foldable" dir="auto"><summary class="md-alert-title" dir="auto">Details</summary>',
+    );
+    expect(html).toContain("Hidden body");
+    expect(html).toContain(
+      '<details class="md-alert md-alert-tip md-alert-foldable" open dir="auto"><summary class="md-alert-title" dir="auto">Open tip</summary>',
+    );
+    expect(html).toContain("Visible");
+  });
+
   it("drops raw HTML, scripts and unsafe links", () => {
     const html = markdownToHtml(
       '<script>alert(1)</script>\n\n<img src=x onerror=alert(1)>\n\n[x](javascript:alert(1)) <b style="x">b</b>',

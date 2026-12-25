@@ -1,7 +1,15 @@
 "use client";
 // Clean split-button `[ + New board | ▾ ]`: 1-click board creation + 3-item dropdown
 // (New doc, New folder, From template…) opening the dedicated TemplatesModal gallery.
-import { ChevronDown, FileText, Folder, LayoutTemplate, Loader2, Plus } from "lucide-react";
+import {
+  CalendarDays,
+  ChevronDown,
+  FileText,
+  Folder,
+  LayoutTemplate,
+  Loader2,
+  Plus,
+} from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { button, cx, inputClass } from "../../ui.tsx";
@@ -245,5 +253,82 @@ export function NewItemMenu({
         />
       )}
     </>
+  );
+}
+
+/** Visible 1-click dashboard button to open the Board & Doc Templates gallery. */
+export function TemplatesButton({
+  spaceId,
+  folderId,
+  boardTemplates = [],
+}: {
+  spaceId: string;
+  folderId: string | null;
+  boardTemplates?: BoardTemplateMeta[];
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button
+        type="button"
+        data-testid="templates-button"
+        onClick={() => setOpen(true)}
+        className={button("secondary", "sm", "h-9 gap-1.5 px-3")}
+      >
+        <LayoutTemplate className="h-4 w-4 text-brand" aria-hidden />
+        Templates
+      </button>
+      {open && (
+        <TemplatesModal
+          spaceId={spaceId}
+          folderId={folderId}
+          boardTemplates={boardTemplates}
+          onClose={() => setOpen(false)}
+        />
+      )}
+    </>
+  );
+}
+
+/** Visible 1-click dashboard button to open or create today's Daily Note. */
+export function DailyNoteButton() {
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  const openDaily = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const d = new Date();
+      const date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+      const res = await fetch("/api/docs/daily", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ date }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { id: string };
+        router.push(`/d/${data.id}`);
+        return;
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <button
+      type="button"
+      data-testid="daily-note-button"
+      disabled={busy}
+      onClick={() => void openDaily()}
+      className={button("ghost", "sm", "h-9 gap-1.5 px-2.5")}
+      title="Open or create today's Daily Note (Daily/YYYY-MM-DD)"
+    >
+      {busy ? (
+        <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+      ) : (
+        <CalendarDays className="h-4 w-4 text-stone-500" aria-hidden />
+      )}
+      Daily
+    </button>
   );
 }

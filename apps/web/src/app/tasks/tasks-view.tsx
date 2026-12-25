@@ -1,33 +1,63 @@
 "use client";
-// Cross-Doc Task Aggregation Hub (/tasks): filter open/completed tasks and check them off live.
-import { CheckSquare, FileText, Loader2 } from "lucide-react";
+// Cross-Doc Task Aggregation Hub (/tasks): filter Open/Mine/Completed/All, inline metadata pills
+// (@assignee, due:YYYY-MM-DD, #p1..#p3), quick + Add task, and conflict-safe live toggle.
+import { CalendarDays, CheckSquare, FileText, Loader2, Plus, User } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Badge, cx, inputClass } from "../ui.tsx";
+import { Badge, button, cx, inputClass, selectClass } from "../ui.tsx";
 
 type TaskItem = {
   docId: string;
   docTitle: string;
   tags: string[];
   editable: boolean;
+  updatedAt: string;
+  mine: boolean;
   index: number;
   done: boolean;
   text: string;
+  assignees: string[];
+  dueDate: string | null;
+  priority: 1 | 2 | 3 | null;
 };
+
+type DocOption = { id: string; title: string };
+
+function localToday(): string {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
 
 export function TasksView() {
   const [tasks, setTasks] = useState<TaskItem[]>([]);
+  const [docs, setDocs] = useState<DocOption[]>([]);
+  const [meName, setMeName] = useState<string>("");
   const [loading, setLoading] = useState(true);
-  const [filter, setFilter] = useState<"open" | "done" | "all">("open");
+  const [filter, setFilter] = useState<"open" | "mine" | "done" | "all">("open");
   const [query, setQuery] = useState("");
+  const [notice, setNotice] = useState<string | null>(null);
+  const [newText, setNewText] = useState("");
+  const [targetDocId, setTargetDocId] = useState("daily");
+  const [adding, setAdding] = useState(false);
+
+  const today = useMemo(() => localToday(), []);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
       const res = await fetch("/api/tasks", { cache: "no-store" });
       if (!res.ok) return;
-      const data = (await res.json()) as { tasks: TaskItem[] };
+      const data = (await res.json()) as {
+        tasks: TaskItem[];
+        docs?: DocOption[];
+        me?: { name?: string };
+      };
       setTasks(data.tasks ?? []);
+      setDocs(data.docs ?? []);
+      setMeName(data.me?.name ?? "");
     } finally {
       setLoading(false);
     }
@@ -38,6 +68,7 @@ export function TasksView() {
   }, [load]);
 
   const toggle = async (item: TaskItem) => {
+    setNotice(null);
     setTasks((prev) =>
       prev.map((t) =>
         t.docId === item.docId && t.index === item.index ? { ...t, done: !t.done } : t,
@@ -46,22 +77,70 @@ export function TasksView() {
     const res = await fetch("/api/tasks/toggle", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ docId: item.docId, index: item.index }),
+      body: JSON.stringify({ docId: item.docId, index: item.index, expectedText: item.text }),
     });
-    if (!res.ok) await load();
+    if (res.status === 409) {
+      setNotice("That doc changed in another tab — refreshed task list.");
+      await load();
+      return;
+    }
+    if (!res.ok) {
+      setNotice("Could not update task.");
+      await load();
+    }
+  };
+
+  const addTask = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const text = newText.trim();
+    if (!text || adding) return;
+    setAdding(true);
+    setNotice(null);
+    try {
+      const res = await fetch("/api/tasks", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          text,
+          docId: targetDocId === "daily" ? "daily" : targetDocId,
+          date: localToday(),
+        }),
+      });
+      if (!res.ok) {
+        setNotice(res.status === 409 ? "Doc changed concurrently — retry." : "Could not add task.");
+        return;
+      }
+      setNewText("");
+      await load();
+    } finally {
+      setAdding(false);
+    }
   };
 
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return tasks.filter((t) => {
+    const filtered = tasks.filter((t) => {
       if (filter === "open" && t.done) return false;
+      if (filter === "mine" && (t.done || !t.mine)) return false;
       if (filter === "done" && !t.done) return false;
       if (!q) return true;
       return (
         t.text.toLowerCase().includes(q) ||
         t.docTitle.toLowerCase().includes(q) ||
-        t.tags.some((tg) => tg.toLowerCase().includes(q))
+        t.tags.some((tg) => tg.toLowerCase().includes(q)) ||
+        t.assignees.some((a) => a.toLowerCase().includes(q))
       );
+    });
+    // Sort: open before done → earliest due date → highest priority → newest doc update
+    return [...filtered].sort((a, b) => {
+      if (a.done !== b.done) return a.done ? 1 : -1;
+      const ad = a.dueDate ?? "9999-99-99";
+      const bd = b.dueDate ?? "9999-99-99";
+      if (ad !== bd) return ad.localeCompare(bd);
+      const ap = a.priority ?? 9;
+      const bp = b.priority ?? 9;
+      if (ap !== bp) return ap - bp;
+      return b.updatedAt.localeCompare(a.updatedAt);
     });
   }, [tasks, filter, query]);
 
@@ -76,6 +155,7 @@ export function TasksView() {
   }, [visible]);
 
   const openCount = tasks.filter((t) => !t.done).length;
+  const mineCount = tasks.filter((t) => !t.done && t.mine).length;
   const doneCount = tasks.filter((t) => t.done).length;
 
   if (loading) {
@@ -89,11 +169,60 @@ export function TasksView() {
 
   return (
     <div className="flex flex-col gap-5">
+      <form
+        onSubmit={(e) => void addTask(e)}
+        className="flex flex-wrap items-center gap-2 rounded-xl border border-stone-200 bg-surface p-3 shadow-xs"
+      >
+        <input
+          value={newText}
+          onChange={(e) => setNewText(e.target.value)}
+          placeholder="Add a task… (optional: @name  due:2026-12-30  #p1)"
+          aria-label="New task"
+          maxLength={500}
+          className={cx(inputClass, "min-w-60 flex-1 h-9 text-sm")}
+        />
+        <select
+          aria-label="Destination document"
+          value={targetDocId}
+          onChange={(e) => setTargetDocId(e.target.value)}
+          className={cx(selectClass, "h-9 w-48 text-xs")}
+        >
+          <option value="daily">Today’s Daily Note</option>
+          {docs.map((d) => (
+            <option key={d.id} value={d.id}>
+              {d.title}
+            </option>
+          ))}
+        </select>
+        <button
+          type="submit"
+          disabled={adding || !newText.trim()}
+          className={button("primary", "sm", "h-9 px-3.5")}
+        >
+          {adding ? (
+            <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+          ) : (
+            <Plus className="h-4 w-4" aria-hidden />
+          )}
+          Add task
+        </button>
+      </form>
+
+      {notice && (
+        <div
+          role="status"
+          className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800"
+        >
+          {notice}
+        </div>
+      )}
+
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-1 rounded-lg border border-stone-200 bg-surface p-0.5 text-xs">
+        <div className="flex flex-wrap items-center gap-1 rounded-lg border border-stone-200 bg-surface p-0.5 text-xs">
           {(
             [
               { id: "open", label: `Open (${openCount})` },
+              { id: "mine", label: `Mine (${mineCount})` },
               { id: "done", label: `Completed (${doneCount})` },
               { id: "all", label: `All (${tasks.length})` },
             ] as const
@@ -117,7 +246,7 @@ export function TasksView() {
         <input
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Filter tasks, docs, or tags…"
+          placeholder="Filter tasks, docs, @people, #tags…"
           aria-label="Filter tasks"
           className={cx(inputClass, "h-8 w-64 text-xs")}
         />
@@ -128,7 +257,9 @@ export function TasksView() {
           <CheckSquare className="h-6 w-6 text-stone-400" aria-hidden />
           <p className="text-sm font-medium text-stone-700">No matching tasks</p>
           <p className="text-xs text-stone-500">
-            Add <code>- [ ]</code> checkboxes in any Markdown document or Daily Note.
+            {filter === "mine"
+              ? `Tag any task with @${(meName.split(/\s+/)[0] || "name").toLowerCase()} to assign it to yourself.`
+              : "Add a task above, or write - [ ] checkboxes in any Markdown document."}
           </p>
         </div>
       ) : (
@@ -152,28 +283,66 @@ export function TasksView() {
                 ))}
               </div>
               <ul className="divide-y divide-stone-100">
-                {g.items.map((item) => (
-                  <li key={`${item.docId}:${item.index}`} className="px-4 py-2.5">
-                    <label className="flex cursor-pointer items-start gap-2.5 text-sm">
-                      <input
-                        type="checkbox"
-                        checked={item.done}
-                        disabled={!item.editable}
-                        onChange={() => void toggle(item)}
-                        className="mt-0.5 h-4 w-4 accent-brand"
-                      />
-                      <span
-                        dir="auto"
-                        className={cx(
-                          "min-w-0 flex-1",
-                          item.done ? "text-stone-400 line-through" : "text-stone-800",
-                        )}
-                      >
-                        {item.text || "(empty task)"}
-                      </span>
-                    </label>
-                  </li>
-                ))}
+                {g.items.map((item) => {
+                  const overdue = !item.done && item.dueDate !== null && item.dueDate < today;
+                  return (
+                    <li key={`${item.docId}:${item.index}`} className="px-4 py-2.5">
+                      <label className="flex cursor-pointer items-start gap-2.5 text-sm">
+                        <input
+                          type="checkbox"
+                          checked={item.done}
+                          disabled={!item.editable}
+                          onChange={() => void toggle(item)}
+                          className="mt-0.5 h-4 w-4 accent-brand"
+                        />
+                        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                          <span
+                            dir="auto"
+                            className={cx(
+                              "min-w-0 flex-1",
+                              item.done ? "text-stone-400 line-through" : "text-stone-800",
+                            )}
+                          >
+                            {item.text}
+                          </span>
+                          {item.priority !== null && (
+                            <span
+                              className={cx(
+                                "rounded px-1.5 py-0.5 text-[10px] font-semibold",
+                                item.priority === 1
+                                  ? "bg-red-100 text-red-700"
+                                  : item.priority === 2
+                                    ? "bg-amber-100 text-amber-800"
+                                    : "bg-stone-100 text-stone-600",
+                              )}
+                            >
+                              P{item.priority}
+                            </span>
+                          )}
+                          {item.dueDate && (
+                            <span
+                              className={cx(
+                                "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium tabular-nums",
+                                overdue ? "bg-red-100 text-red-700" : "bg-stone-100 text-stone-600",
+                              )}
+                            >
+                              <CalendarDays className="h-3 w-3" aria-hidden />
+                              {item.dueDate}
+                            </span>
+                          )}
+                          {item.assignees.map((a) => (
+                            <span
+                              key={a}
+                              className="inline-flex items-center gap-1 rounded bg-brand-soft px-1.5 py-0.5 text-[10px] font-medium text-brand-strong"
+                            >
+                              <User className="h-2.5 w-2.5" aria-hidden />@{a}
+                            </span>
+                          ))}
+                        </div>
+                      </label>
+                    </li>
+                  );
+                })}
               </ul>
             </section>
           ))}

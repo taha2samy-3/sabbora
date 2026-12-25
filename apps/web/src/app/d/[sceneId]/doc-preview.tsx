@@ -10,7 +10,6 @@ import {
   extractTransclusions,
   slugifyHeading,
 } from "../../../lib/doc-core.ts";
-import { extractFootnotes, stripFoldableCalloutMarkers } from "../../../lib/doc-extras.ts";
 import { EmbedCard } from "./embed-card.tsx";
 
 const AUDIO_LINK_RE = /\/api\/scenes\/scn_[0-9a-z]{20}\/audio\/[a-z0-9_]+/g;
@@ -25,7 +24,7 @@ function splitSegments(md: string, dir: "auto" | "rtl" | "ltr"): Segment[] {
     return [
       {
         kind: "html",
-        html: markdownToHtml(stripFoldableCalloutMarkers(md), dir, { alerts: true }),
+        html: markdownToHtml(md, dir, { alerts: true }),
         key: "full",
       },
     ];
@@ -40,7 +39,7 @@ function splitSegments(md: string, dir: "auto" | "rtl" | "ltr"): Segment[] {
     if (before.trim()) {
       out.push({
         kind: "html",
-        html: markdownToHtml(stripFoldableCalloutMarkers(before), dir, { alerts: true }),
+        html: markdownToHtml(before, dir, { alerts: true }),
         key: `md-${cursor}`,
       });
     }
@@ -51,7 +50,7 @@ function splitSegments(md: string, dir: "auto" | "rtl" | "ltr"): Segment[] {
   if (tail.trim()) {
     out.push({
       kind: "html",
-      html: markdownToHtml(stripFoldableCalloutMarkers(tail), dir, { alerts: true }),
+      html: markdownToHtml(tail, dir, { alerts: true }),
       key: `md-${cursor}`,
     });
   }
@@ -75,7 +74,6 @@ export function DocPreview({
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const segments = useMemo(() => splitSegments(md, dir), [md, dir]);
-  const footnotes = useMemo(() => extractFootnotes(md), [md]);
   const audioUrls = useMemo(() => [...new Set(md.match(AUDIO_LINK_RE) ?? [])], [md]);
   const [folded, setFolded] = useState<Set<string>>(() => new Set());
   const [headingCount, setHeadingCount] = useState(0);
@@ -290,23 +288,6 @@ export function DocPreview({
             // biome-ignore lint/a11y/useMediaCaption: user-recorded voice note memo
             <audio key={url} controls src={url} className="w-full" />
           ))}
-        </section>
-      )}
-      {footnotes.length > 0 && (
-        <section
-          data-testid="doc-footnotes"
-          className="mt-6 border-t border-stone-200 pt-4 text-xs text-stone-600"
-        >
-          <p className="mb-2 text-[11px] font-semibold tracking-wide text-stone-400 uppercase">
-            Footnotes
-          </p>
-          <ol className="space-y-1">
-            {footnotes.map((fn) => (
-              <li key={fn.id}>
-                <span className="font-semibold text-stone-800">[{fn.id}]</span> {fn.text}
-              </li>
-            ))}
-          </ol>
         </section>
       )}
     </article>

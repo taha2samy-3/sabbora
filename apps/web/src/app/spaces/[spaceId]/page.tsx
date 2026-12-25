@@ -40,7 +40,7 @@ import { BasesViewBody, BasesViewSwitcher, type ViewMode } from "./bases-views.t
 import { BookmarksStrip } from "./bookmarks-strip.tsx";
 import { CardMetaEditor } from "./card-meta-editor.tsx";
 import { FolderSettingsButton } from "./folder-settings.tsx";
-import { NewItemMenu } from "./new-item-menu.tsx";
+import { DailyNoteButton, NewItemMenu, TemplatesButton } from "./new-item-menu.tsx";
 import { SaveTemplateButton } from "./save-template-button.tsx";
 import { SharedWithBadge, type ShareEntry } from "./shared-badge.tsx";
 import { TrashView } from "./trash-view.tsx";
@@ -387,9 +387,9 @@ export default async function SpacePage({ params, searchParams }: Props) {
                   <input
                     name="q"
                     defaultValue={search}
-                    placeholder="Search boards…"
+                    placeholder="Search…"
                     aria-label="Search boards"
-                    className={cx(inputClass, "w-56 ps-9")}
+                    className={cx(inputClass, "w-44 ps-9")}
                   />
                 </form>
                 {editable && (
@@ -401,15 +401,21 @@ export default async function SpacePage({ params, searchParams }: Props) {
                         folderName={folder.name}
                       />
                     )}
+                    <DailyNoteButton />
                     <Link
                       href={`/spaces/${spaceId}?view=trash`}
                       data-testid="trash-link"
-                      className={button("ghost", "sm")}
+                      className={button("ghost", "sm", "h-9")}
                       title="View deleted boards and folders"
                     >
                       <Trash2 className="h-4 w-4" aria-hidden />
                       Trash
                     </Link>
+                    <TemplatesButton
+                      spaceId={spaceId}
+                      folderId={folder?.id ?? null}
+                      boardTemplates={boardTemplates}
+                    />
                     <NewItemMenu
                       spaceId={spaceId}
                       folderId={folder?.id ?? null}
@@ -575,6 +581,12 @@ export default async function SpacePage({ params, searchParams }: Props) {
                         </Link>
                       );
                     })}
+                    <Link
+                      href="/properties"
+                      className="rounded-md px-2 py-1 font-medium text-brand hover:underline"
+                    >
+                      Manage tags →
+                    </Link>
                   </div>
                 )}
               </div>

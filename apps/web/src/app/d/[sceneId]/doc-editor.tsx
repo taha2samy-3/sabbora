@@ -516,14 +516,27 @@ export function DocEditor({
                         const res = await fetch(`/api/docs/${sceneId}/extract`, {
                           method: "POST",
                           headers: { "content-type": "application/json" },
-                          body: JSON.stringify({ heading: h.text }),
+                          body: JSON.stringify({
+                            heading: h.text,
+                            expectedVersion: versionRef.current,
+                          }),
                         });
+                        if (res.status === 409) {
+                          setStatus("conflict");
+                          return;
+                        }
                         if (res.ok) {
-                          const out = (await res.json()) as { parentDocMd: string };
+                          const out = (await res.json()) as {
+                            parentDocMd: string;
+                            parentVersion: number;
+                          };
+                          versionRef.current = out.parentVersion;
+                          dirtyRef.current = false;
+                          setStatus("saved");
                           setMd(out.parentDocMd);
                         }
                       }}
-                      className="hidden shrink-0 cursor-pointer rounded p-0.5 text-stone-400 hover:bg-stone-100 hover:text-brand group-hover/h:inline-flex"
+                      className="inline-flex shrink-0 cursor-pointer rounded p-1 text-stone-400 opacity-50 transition-opacity hover:bg-stone-100 hover:text-brand hover:opacity-100 group-hover/h:opacity-100 focus-visible:opacity-100"
                     >
                       <Scissors className="h-3 w-3" aria-hidden />
                     </button>

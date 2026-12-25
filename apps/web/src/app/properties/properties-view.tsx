@@ -7,10 +7,12 @@ import { Badge, button, cx, inputClass } from "../ui.tsx";
 
 type TagRow = { tag: string; count: number; editableCount: number; docs: number; boards: number };
 type StatusRow = { status: string; count: number };
+type AliasRow = { alias: string; sceneId: string; title: string; kind: "doc" | "board" };
 
 export function PropertiesView() {
   const [tags, setTags] = useState<TagRow[]>([]);
   const [statuses, setStatuses] = useState<StatusRow[]>([]);
+  const [aliases, setAliases] = useState<AliasRow[]>([]);
   const [totalItems, setTotalItems] = useState(0);
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState<string | null>(null);
@@ -26,10 +28,12 @@ export function PropertiesView() {
       const data = (await res.json()) as {
         tags: TagRow[];
         statuses: StatusRow[];
+        aliases?: AliasRow[];
         totalItems: number;
       };
       setTags(data.tags ?? []);
       setStatuses(data.statuses ?? []);
+      setAliases(data.aliases ?? []);
       setTotalItems(data.totalItems ?? 0);
     } finally {
       setLoading(false);
@@ -179,6 +183,32 @@ export function PropertiesView() {
                 ))}
               </tbody>
             </table>
+          </div>
+        )}
+      </section>
+
+      <section className="space-y-3">
+        <h2 className="text-xs font-semibold tracking-wide text-stone-500 uppercase">
+          Aliases ({aliases.length})
+        </h2>
+        {aliases.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-stone-300 bg-surface/60 px-6 py-8 text-center text-sm text-stone-500">
+            No aliases yet. Add alternative names in any Doc’s Properties bar so <code>[[</code>{" "}
+            link autocomplete finds it faster.
+          </div>
+        ) : (
+          <div className="flex flex-wrap gap-2">
+            {aliases.map((a) => (
+              <Link
+                key={`${a.sceneId}:${a.alias}`}
+                href={a.kind === "doc" ? `/d/${a.sceneId}` : `/s/${a.sceneId}`}
+                className="inline-flex items-center gap-2 rounded-lg border border-stone-200 bg-surface px-3 py-1.5 text-xs transition-colors hover:border-brand/40"
+              >
+                <span className="font-medium text-stone-900">{a.alias}</span>
+                <span className="text-stone-400">→</span>
+                <span className="truncate text-brand">{a.title}</span>
+              </Link>
+            ))}
           </div>
         )}
       </section>

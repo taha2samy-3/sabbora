@@ -87,7 +87,7 @@ export function GraphView({ spaces }: { spaces: { id: string; name: string }[] }
   const vbH = H / view.zoom;
 
   return (
-    <div className="flex h-[calc(100dvh-3.5rem)] flex-col bg-canvas">
+    <div className="flex h-[calc(100dvh-4rem)] flex-col bg-canvas">
       <div className="flex flex-wrap items-center gap-2.5 border-b border-stone-200 bg-surface px-6 py-3 text-sm">
         <span className="inline-flex items-center gap-2 font-semibold text-stone-900">
           <Network className="h-4 w-4 text-brand" aria-hidden />
@@ -160,6 +160,25 @@ export function GraphView({ spaces }: { spaces: { id: string; name: string }[] }
           Reset
         </button>
         <span className="ms-auto flex items-center gap-3 text-xs text-stone-500">
+          {colorBy === "type" && (
+            <span className="hidden items-center gap-2 lg:inline-flex">
+              <span className="inline-flex items-center gap-1">
+                <span className="h-2.5 w-2.5 rounded-full bg-brand" aria-hidden />
+                Board
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="h-2.5 w-2.5 rounded-full bg-emerald-600" aria-hidden />
+                Doc
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span
+                  className="h-2.5 w-2.5 rounded-full border border-dashed border-amber-500"
+                  aria-hidden
+                />
+                Orphan
+              </span>
+            </span>
+          )}
           <span>
             {nodes.length} nodes · {edges.length} links
           </span>
@@ -242,11 +261,9 @@ export function GraphView({ spaces }: { spaces: { id: string; name: string }[] }
               const fill =
                 colorBy === "tag" && n.tags[0]
                   ? tagColor(n.tags[0])
-                  : n.orphan
-                    ? "#f59e0b"
-                    : n.kind === "doc"
-                      ? "#059669"
-                      : "var(--color-brand)";
+                  : n.kind === "doc"
+                    ? "#059669"
+                    : "var(--color-brand)";
               const active = selected?.id === n.id;
               const searchMatch =
                 !needle ||
@@ -277,8 +294,9 @@ export function GraphView({ spaces }: { spaces: { id: string; name: string }[] }
                     r={active ? r + 4 : r}
                     fill={fill}
                     fillOpacity={active ? 1 : 0.88}
-                    stroke={active ? "#111827" : "#ffffff"}
-                    strokeWidth={active ? 2.5 : 1.5}
+                    stroke={active ? "#111827" : n.orphan ? "#f59e0b" : "#ffffff"}
+                    strokeWidth={active ? 2.5 : n.orphan ? 2 : 1.5}
+                    strokeDasharray={!active && n.orphan ? "3 2" : undefined}
                   />
                   <text
                     y={r + 13}
