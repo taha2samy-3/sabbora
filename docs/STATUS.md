@@ -1,8 +1,8 @@
 # Sabbora: Status & Remaining Work
 
-Last updated: 2026-12-22
+Last updated: 2026-12-25
 
-Phase 0 and Phase 1 are complete, and all of Phase 2's code has been written (P2.1–P2.7). Following that, the MCP server with personal access tokens (P3.7) and the Helm chart (P4.6) were built in PR #3. What remains for Phase 2 is getting PR #2's CI green and testing Teams on a real tenant.
+All PRs #1–#7 are merged on `main` (`v0.4.0`, commit `940ad57`), covering Phase 0, Phase 1, Phase 2 (collaboration, sharing, realtime, links, Teams), the 62-tool / 6-prompt MCP server, Helm chart, Excalidraw libraries + Iconify logos, single docked sidebar, comments, and presentation mode.
 
 Commit-by-commit details are in [CHANGELOG](CHANGELOG.md), individual tasks in [phases](phases/README.md), and the rationale for every decision in [decisions](decisions/README.md).
 
@@ -15,9 +15,9 @@ Commit-by-commit details are in [CHANGELOG](CHANGELOG.md), individual tasks in [
 | #3, #4 | AI workspace, delta saves, CAD tools, realtime catch-up | ✅ Merged ([ADR 0042](decisions/0042-ai-workspace-delta-saves-cad.md)) |
 | #5 `fix/review-pr3-pr4` | 17 review fixes | ✅ Merged |
 | #6 `fix/md-editor-blur` | Markdown editor closing at once in dev | ✅ Merged |
-| `feat/mcp-libraries` | Libraries + logos over MCP, one sidebar, library search, sticky notes, comments, presentation | ⏳ Open |
+| #7 `feat/mcp-libraries` | Libraries + logos over MCP, one sidebar, library search, sticky notes, comments, presentation | ✅ Merged (`v0.4.0`) |
 
-Releases: v0.1.0, v0.2.0, v0.3.0 (images and Helm chart on GHCR, created with `scripts/release.sh`).
+Releases: v0.1.0, v0.2.0, v0.3.0, v0.4.0 (images and Helm chart on GHCR, created with `scripts/release.sh`).
 
 ## What's Done
 
@@ -49,7 +49,7 @@ Releases: v0.1.0, v0.2.0, v0.3.0 (images and Helm chart on GHCR, created with `s
 ### Beyond Phase 2
 | Area | What's built | Reference |
 |---|---|---|
-| MCP server (P3.7) | Personal access tokens on `/account`, and `/api/mcp` with 14 tools (now including `add_explanation`): boards, shapes and bound arrows, edit/delete, Markdown, Mermaid, PlantUML, images, notes, and links. All scoped to the token owner's permissions, with live updates | [ADR 0034](decisions/0034-mcp-and-tokens.md) |
+| MCP server (P3.7) | Personal access tokens on `/account`, and `/api/mcp` with **62 tools and 6 prompts** (`server.ts`, `server-extras.ts`, `library-tools.ts`, `collab-tools.ts`): workspaces/folders/rules, boards, shapes/bound arrows, CAD layout/layers/frames/dimensions, Markdown/diagrams/SVG/images, libraries/Iconify logos, comments/slides, templates, checkpoints, search/backlinks/graph, and AI queue control. All scoped to the token owner's permissions with live updates | [ADR 0034](decisions/0034-mcp-and-tokens.md), [ADR 0039](decisions/0039-mcp-layout-and-prompts.md), [ADR 0041](decisions/0041-excalidraw-libraries.md), [ADR 0042](decisions/0042-ai-workspace-delta-saves-cad.md), [ADR 0043](decisions/0043-comments-and-presentation.md) |
 | Helm chart (P4.6) | `deploy/helm/sabbora` with web, realtime, Kroki, optional bundled data stores, Ingress, NetworkPolicy, and auto-generated secrets. Images and chart are published to GHCR on every tag | [ADR 0035](decisions/0035-helm-chart.md) |
 | UI/UX (P1.18) | Design system, header and avatar menu, redesigned Share dialog, and board top bar with breadcrumb, save status, and Notes | [ADR 0036](decisions/0036-ui-design-system.md) |
 | Dark mode (P1.19) | Light / Dark / System from the avatar menu, synced with Excalidraw's built-in theme toggle | [ADR 0037](decisions/0037-dark-mode.md) |
@@ -79,23 +79,18 @@ Releases: v0.1.0, v0.2.0, v0.3.0 (images and Helm chart on GHCR, created with `s
 
 ## What's Left
 
-### To finish Phase 2
-- [ ] Get PR #2's full CI green and fix any failing e2e tests.
+### Phase A (Existing Backend → UI & Search)
+- [x] Sync `docs/STATUS.md` and `PLAN.md` to `v0.4.0` reality.
+- [x] Global search (`Cmd/Ctrl+K`, `/api/search`) + sidebar Backlinks/Links panel (`/api/scenes/[sceneId]/links`) + keyset-paginated search access check fixing ADR 0040's 200-hit limit (PR-A1).
+- [ ] Version History UI (`scene_versions`), Trash UI, Scoped Tokens UI (`allowed_*_ids`), Folder Rules/Style Defaults UI (PR-A2).
+
+### Phase B–E (Remaining Roadmap)
 - [ ] Test Teams on a real tenant. Requires HTTPS on `APP_URL` and a user with permission to upload a custom app.
-- [ ] Merge PR #1, then PR #2 (retaining `main` as its base).
-
-### MCP & Helm
-- [ ] Get PR #3's CI green.
 - [ ] Test the Helm chart on a local test cluster (kind or k3d), **not** on the machine's current kube context (`do-fra1-prod`).
-- [ ] Markdown written via MCP currently waits for someone to open the board to render. Can be rendered server-side later with `apps/worker`.
-- [ ] OAuth for MCP clients instead of copying personal access tokens.
-
-### Plan 0001 (sidebar)
-- [x] Step 1: one sidebar, library search, Notes tab, sticky notes.
-- [x] Step 2: Comments (threads, replies, mentions, resolve).
-- [x] Step 3: Presentation (frames as slides).
-- [ ] Notifications for @mentions (in-app, email, Teams).
-- [ ] "Follow me" while presenting.
+- [ ] Mention notifications (in-app, email, Teams), Follow Me while presenting, workshop tools (timer, voting, reactions), PDF/PPTX slide exports.
+- [ ] Whiteboard improvements: hybrid bitmap proxy cache (`BUG-9`), tiled/decode guard (`BUG-10`), offline IndexedDB queue, dual-pane Doc+Canvas, Layers panel, WCAG 2.1 AA outline, `.drawio` import/export, `/embed/[token]`.
+- [ ] OAuth 2.1 for MCP (RFC 9728 / 8414 / 8707) and Shared Space Libraries (`space_libraries`).
+- [ ] `apps/worker` (BullMQ server-side rendering, thumbnails, exports), Admin Audit Log UI + SIEM export, OIDC Back-Channel Logout 1.0, SCIM 2.0, P0.10 security review, tools image shrink, air-gapped bundle (P4.8).
 
 ### UI
 - [ ] Migrate older views with hand-written classes (`notes-panel`, `markdown-blocks`) to `ui.tsx` over time.

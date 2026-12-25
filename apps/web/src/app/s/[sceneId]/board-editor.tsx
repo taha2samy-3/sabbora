@@ -28,9 +28,11 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { boardLink, parseBoardLink } from "../../../lib/board-links.ts";
 import { useTheme } from "../../../lib/theme.ts";
+import { CommandSearch } from "../../command-search.tsx";
 import { ShareButton } from "../../share/share-dialog.tsx";
 import { renameBoard } from "../../spaces/actions.ts";
 import { button, initials } from "../../ui.tsx";
+import { BacklinksPanel } from "./backlinks-panel.tsx";
 import { goToElement } from "./board-links.ts";
 import { CommentsPanel } from "./comments/comments-panel.tsx";
 import { ConnectionPoints } from "./connection-points.tsx";
@@ -785,6 +787,19 @@ export function BoardEditor(props: Props) {
 
         <span className="h-5 w-px shrink-0 bg-stone-200" aria-hidden />
 
+        <CommandSearch
+          compact
+          currentSceneId={sceneId}
+          onJumpSameBoard={(elId, url) => {
+            if (elId && editorApi) {
+              goToElement(editorApi, elId);
+              if (url.includes("thread=")) openSidebar("comments");
+              return;
+            }
+            if (url.includes("thread=")) openSidebar("comments");
+            else if (url !== `/s/${sceneId}`) router.push(url);
+          }}
+        />
         <button
           type="button"
           data-testid="sidebar-toggle"
@@ -894,6 +909,9 @@ export function BoardEditor(props: Props) {
             open={sidebarTab === "library"}
             canEdit={canEdit}
           />
+        )}
+        {editorApi && (
+          <BacklinksPanel api={editorApi} sceneId={sceneId} open={sidebarTab === "search"} />
         )}
         {editorApi && mod && canEdit && <ConnectionPoints api={editorApi} mod={mod} />}
         {editorApi && mod && canEdit && (

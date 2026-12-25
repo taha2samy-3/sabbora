@@ -1,5 +1,10 @@
 # Sabbora Plan: Enterprise Whiteboard Platform (Excalidraw+ Style)
 
+> [!NOTE]
+> **Historical Blueprint (`v0.4.0` reality):** This file preserves the original architecture plan.
+> What actually shipped differs in several areas: **Next.js 16.5.2** (App Router, no tRPC), **SeaweedFS** instead of MinIO, **`openid-client` + Keycloak** instead of Better Auth, **62 MCP tools / 6 prompts** instead of direct Claude SDK integration, **24 DB tables (`0000`–`0008`)**, and `apps/worker` is deferred to Phase E.
+> See [docs/STATUS.md](docs/STATUS.md), [docs/CHANGELOG.md](docs/CHANGELOG.md), and [docs/decisions/](docs/decisions/README.md) for current truth.
+
 > Legal note: `@excalidraw/excalidraw` is MIT-licensed, so we can build on top of it,
 > but the "Excalidraw" name and logo are trademarks. Our product must have its own name and brand identity.
 
