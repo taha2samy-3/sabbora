@@ -124,6 +124,7 @@ test("folder shares are inherited by every board inside, also new ones", async (
 }) => {
   const bob = await as(browser, "bob");
   await loginAs(page, "dave");
+  await page.getByTestId("templates-menu").click();
   await page.getByText("New folder").click();
   await page.getByPlaceholder("Folder name").fill("Architecture");
   await page.getByRole("button", { name: "Create" }).click();

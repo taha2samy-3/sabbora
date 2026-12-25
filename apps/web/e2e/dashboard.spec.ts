@@ -3,6 +3,7 @@ import { expect, type Page, test } from "@playwright/test";
 import { loginAs, sql } from "./helpers.ts";
 
 async function folder(page: Page, name: string) {
+  await page.getByTestId("templates-menu").click();
   await page.getByText("New folder").click();
   await page.getByPlaceholder("Folder name").fill(name);
   await page.getByRole("button", { name: "Create", exact: true }).click();

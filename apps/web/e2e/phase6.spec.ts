@@ -39,6 +39,7 @@ test("phase 6: OAuth2.1 discovery, SCIM disabled safely, Space library, Admin Au
   expect([200, 403]).toContain(auditRes.status());
 
   // 5. Living Git Sync binding + HMAC SHA-256 verification
+  await page.getByTestId("templates-menu").click();
   await page.getByTestId("new-doc-button").click();
   await page.waitForURL(/\/d\/scn_/);
   const docId = page.url().split("/d/")[1]?.split(/[?#]/)[0] ?? "";

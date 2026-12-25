@@ -16,6 +16,8 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Badge, button, cx, selectSmClass } from "../../ui.tsx";
 
+import { SharedWithBadge, type ShareEntry } from "./shared-badge.tsx";
+
 export type BaseItem = {
   id: string;
   kind: "board" | "doc";
@@ -25,6 +27,7 @@ export type BaseItem = {
   updatedAt: string;
   thumbnailKey: string | null;
   version: number;
+  sharedWith?: ShareEntry[];
 };
 
 export type ViewMode = "grid" | "book" | "table" | "cards" | "kanban";
@@ -237,10 +240,9 @@ export function BasesViewBody({
         data-testid="bases-cards"
       >
         {local.map((it) => (
-          <Link
+          <div
             key={it.id}
-            href={hrefOf(it)}
-            className="flex flex-col gap-3 rounded-xl border border-stone-200 bg-surface p-4 shadow-xs transition hover:border-brand/40 hover:shadow-md"
+            className="relative flex flex-col gap-3 rounded-xl border border-stone-200 bg-surface p-4 shadow-xs transition hover:border-brand/40 hover:shadow-md"
           >
             <div className="flex items-start justify-between gap-2">
               <div className="flex min-w-0 items-center gap-2">
@@ -250,7 +252,9 @@ export function BasesViewBody({
                   <LayoutDashboard className="h-4 w-4 shrink-0 text-brand" aria-hidden />
                 )}
                 <h3 dir="auto" className="truncate font-semibold text-stone-900">
-                  {it.title}
+                  <Link href={hrefOf(it)} className="after:absolute after:inset-0">
+                    {it.title}
+                  </Link>
                 </h3>
               </div>
               {statusOf(it) && <Badge tone={STATUS_TONE(statusOf(it))}>{statusOf(it)}</Badge>}
@@ -263,10 +267,11 @@ export function BasesViewBody({
                 <Badge key={t}>#{t}</Badge>
               ))}
             </div>
-            <span className="mt-auto text-xs text-stone-400">
-              Updated {new Date(it.updatedAt).toLocaleDateString()}
-            </span>
-          </Link>
+            <div className="mt-auto flex items-center justify-between gap-2 text-xs text-stone-400">
+              <span>Updated {new Date(it.updatedAt).toLocaleDateString()}</span>
+              <SharedWithBadge entries={it.sharedWith ?? []} />
+            </div>
+          </div>
         ))}
       </div>
     );

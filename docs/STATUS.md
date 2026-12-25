@@ -2,7 +2,7 @@
 
 Last updated: 2026-12-25
 
-All PRs #1–#13 are merged on `main` (commit `ccb68e5`), covering Phase 0–5, the **70-tool / 7-prompt MCP server**, Helm chart, Excalidraw libraries + Iconify logos, single docked sidebar, comments, presentation, Docs Foundation (`0009`), Bases views, Dual-Layer Graph, Book Mode, Split View (`Doc | Canvas`), Templates, Bookmarks, Mention Notifications (`0010`), Workshop/Embeds/Layers/PPTX/`.drawio`/Offline Queue (`0011`), PDF++/Smart Connections/Web Clipper/SM-2 Review (`0012`), 4-shard CI E2E, and the CI Flamegraph PR bot.
+All PRs #1–#15 are merged on `main` (commit `2571bce`), covering Phase 0–6, the **70-tool / 7-prompt MCP server**, Helm chart, Excalidraw libraries + Iconify logos, single docked sidebar, comments, presentation, Docs Foundation (`0009`), Bases views, Dual-Layer Graph, Book Mode, Split View (`Doc | Canvas`), Templates, Bookmarks, Mention Notifications (`0010`), Workshop/Embeds/Layers/PPTX/`.drawio`/Offline Queue (`0011`), PDF++/Smart Connections/Web Clipper/SM-2 Review (`0012`), Git Sync/OAuth 2.1/Audit/SCIM/SMTP (`0013`), 4-shard CI E2E, and the CI Flamegraph PR bot.
 
 Commit-by-commit details are in [CHANGELOG](CHANGELOG.md), individual tasks in [phases](phases/README.md), and the rationale for every decision in [decisions](decisions/README.md).
 
@@ -22,7 +22,9 @@ Commit-by-commit details are in [CHANGELOG](CHANGELOG.md), individual tasks in [
 | #11 `feat/phase4a-perf-split-templates-notifications` | `layoutGraph` typed-array optimization, Split View (`Doc \| Canvas`), Templates, Bookmarks/Workspaces, Foldable Headings, Mention Notifications (`0010`) | ✅ Merged ([ADR 0047](decisions/0047-phase4a-perf-split-templates-notifications.md)) |
 | #12 `feat/phase4b-workshop-embeds-offline-drawio-layers` | Workshop (timer/voting/reactions), `/embed/[token]`, Layers panel, zero-dep `.pptx` & PDF slides, `.drawio`, Offline IDB queue, WCAG focus, calibrated `rAF` zoom (`0011`) | ✅ Merged ([ADR 0048](decisions/0048-phase4b-workshop-embeds-offline-drawio-layers.md)) |
 | #13 `feat/phase5-pdf-rag-clipper-review` | PDF++ (`/pdfs`, `/pdf/[id]`), Smart Connections (`local-hash-v1` + optional API), MCP #70 `find_related`, Web Clipper (`POST /api/clip`), SM-2 `#review` (`0012`) | ✅ Merged ([ADR 0049](decisions/0049-phase5-pdf-rag-clipper-review.md)) |
-| #14 `feat/phase6-git-enterprise-hardening` | Living Git Sync (`git_bindings` + HMAC webhook), OAuth 2.1 discovery (RFC 9728/8414), Space Libraries, Admin Audit/SIEM, OIDC Back-Channel Logout 1.0, SCIM 2.0, zero-dep SMTP Mailpit notifier, P0.10 rate limit (`0013`) | ⏳ In progress ([ADR 0050](decisions/0050-phase6-git-enterprise-security-hardening.md)) |
+| #14 `feat/phase6-git-enterprise-hardening` | Living Git Sync (`git_bindings` + HMAC webhook), OAuth 2.1 discovery (RFC 9728/8414), Space Libraries, Admin Audit/SIEM, OIDC Back-Channel Logout 1.0, SCIM 2.0, zero-dep SMTP Mailpit notifier, P0.10 rate limit (`0013`) | ✅ Merged ([ADR 0050](decisions/0050-phase6-git-enterprise-security-hardening.md)) |
+| #15 `fix/ui-polish-graph-kanban-pdfs` | Graph deduplicated edge keys & separated orphan layout, 5-col Kanban, Templates button polish, Workshop `05:00` default, single-row `/pdfs` form | ✅ Merged |
+| #16 `feat/ux-redesign-speed-shares-labels` | Unified `[ + New board \| ▾ ]` split-button with instant spinner/no double-click, `POST /api/scenes`, non-blocking `audit()`, 6 `loading.tsx` skeletons, single-query breadcrumbs, miniature Doc preview cards, `<SharedWithBadge />` hover tooltips, inline `<CardMetaEditor />`, `?tag=` filter pills | ⏳ In progress |
 
 Releases: v0.1.0, v0.2.0, v0.3.0, v0.4.0 (images and Helm chart on GHCR, created with `scripts/release.sh`).
 
