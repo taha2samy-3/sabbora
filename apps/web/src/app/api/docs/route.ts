@@ -102,7 +102,7 @@ export function POST(req: NextRequest) {
       createdBy: user.id,
       updatedBy: user.id,
     });
-    await audit(db, {
+    void audit(db, {
       actorType: "user",
       actorId: user.id,
       action: "scene.created",
@@ -110,7 +110,7 @@ export function POST(req: NextRequest) {
       targetId: id,
       ip: clientIp(req.headers),
       metadata: { kind: "doc", template: tpl.id },
-    });
+    }).catch(() => undefined);
     return Response.json({ id, title }, { status: 201 });
   });
 }

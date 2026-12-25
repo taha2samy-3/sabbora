@@ -14,6 +14,7 @@ test("docs foundation: create doc, edit Arabic/properties, embed board, graph, b
 
   // Create a Doc beside it
   await page.goto("/");
+  await page.getByTestId("templates-menu").click();
   await page.getByTestId("new-doc-button").click();
   await page.waitForURL(/\/d\/scn_/);
   const docId = page.url().split("/d/")[1]?.split(/[?#]/)[0] ?? "";
@@ -78,6 +79,7 @@ test("notifications: mentioning a collaborator in a doc notifies them in the bel
   expect(bobId).toMatch(/^usr_/);
 
   await loginAs(page, "alice");
+  await page.getByTestId("templates-menu").click();
   await page.getByTestId("new-doc-button").click();
   await page.waitForURL(/\/d\/scn_/);
   const docId = page.url().split("/d/")[1]?.split(/[?#]/)[0] ?? "";

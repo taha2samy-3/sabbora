@@ -95,6 +95,7 @@ test("perf: API latency, 4x CPU zoom trace (BUG-9), and Doc Split preview", asyn
 
   // 4. Create a Doc & measure Split preview render
   await page.goto("/");
+  await page.getByTestId("templates-menu").click();
   await page.getByTestId("new-doc-button").click();
   await page.waitForURL(/\/d\/scn_/);
   const docId = page.url().split("/d/")[1]?.split(/[?#]/)[0] ?? "";

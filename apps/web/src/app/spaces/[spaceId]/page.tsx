@@ -1,13 +1,12 @@
 import { schema } from "@sabbora/db";
 import { canEdit, canGrant } from "@sabbora/shared";
-import { and, asc, desc, eq, ilike, isNull } from "drizzle-orm";
+import { and, asc, desc, eq, ilike, inArray, isNull, sql } from "drizzle-orm";
 import {
   ChevronRight,
   FileText,
   Folder,
   LayoutDashboard,
   Pencil,
-  Plus,
   Search,
   Share2,
   Trash2,
@@ -16,7 +15,6 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { collectionInSpace, folderRoleFor } from "../../../lib/access.ts";
 import { getDb } from "../../../lib/db.ts";
-import { DOC_TEMPLATES } from "../../../lib/doc-templates.ts";
 import { requireUser } from "../../../lib/session.ts";
 import { listTrashOp } from "../../../lib/workspace-ops.ts";
 import { AppHeader } from "../../app-header.tsx";
@@ -35,24 +33,25 @@ import {
   Page,
   PageHeader,
 } from "../../ui.tsx";
-import {
-  createBoard,
-  createDoc,
-  createFolder,
-  deleteBoard,
-  deleteFolder,
-  renameBoard,
-  renameFolder,
-} from "../actions.ts";
+import { deleteBoard, deleteFolder, renameBoard, renameFolder } from "../actions.ts";
 import { Draggable, DropTarget } from "../drag-drop.tsx";
 import { BasesViewBody, BasesViewSwitcher, type ViewMode } from "./bases-views.tsx";
 import { BookmarksStrip } from "./bookmarks-strip.tsx";
+import { CardMetaEditor } from "./card-meta-editor.tsx";
 import { FolderSettingsButton } from "./folder-settings.tsx";
+import { NewItemMenu } from "./new-item-menu.tsx";
+import { SharedWithBadge, type ShareEntry } from "./shared-badge.tsx";
 import { TrashView } from "./trash-view.tsx";
 
 type Props = {
   params: Promise<{ spaceId: string }>;
-  searchParams: Promise<{ folder?: string; q?: string; error?: string; view?: string }>;
+  searchParams: Promise<{
+    folder?: string;
+    q?: string;
+    error?: string;
+    view?: string;
+    tag?: string;
+  }>;
 };
 
 const rtf = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
@@ -80,7 +79,7 @@ const dots = (
 
 export default async function SpacePage({ params, searchParams }: Props) {
   const { spaceId } = await params;
-  const { folder: folderId, q, error, view } = await searchParams;
+  const { folder: folderId, q, error, view, tag: tagFilter } = await searchParams;
   const isTrash = view === "trash";
   const { user } = await requireUser(`/spaces/${spaceId}`);
   const db = getDb();
@@ -103,37 +102,23 @@ export default async function SpacePage({ params, searchParams }: Props) {
       ? (view as ViewMode)
       : (folder?.viewMode ?? "grid");
 
-  // breadcrumbs: walk up the parent chain
-  const crumbs: { id: string; name: string }[] = [];
-  for (let c = folder, depth = 0; c && depth < 20; depth++) {
-    crumbs.unshift({ id: c.id, name: c.name });
-    c = c.parentId ? await collectionInSpace(db, c.parentId, spaceId) : null;
-  }
-
+  // Load space metadata + all active collections in one roundtrip for instant breadcrumb traversal.
   const search = q?.trim();
-  const [folders, boards] = await Promise.all([
-    search
-      ? Promise.resolve([])
-      : db
-          .select()
-          .from(schema.collections)
-          .where(
-            and(
-              eq(schema.collections.spaceId, spaceId),
-              folder
-                ? eq(schema.collections.parentId, folder.id)
-                : isNull(schema.collections.parentId),
-              isNull(schema.collections.deletedAt),
-            ),
-          )
-          .orderBy(asc(schema.collections.name)),
+  const [allCollections, boards] = await Promise.all([
+    db
+      .select()
+      .from(schema.collections)
+      .where(and(eq(schema.collections.spaceId, spaceId), isNull(schema.collections.deletedAt)))
+      .orderBy(asc(schema.collections.name)),
     db
       .select({
         id: schema.scenes.id,
         kind: schema.scenes.kind,
         title: schema.scenes.title,
+        docExcerpt: sql<string>`left(coalesce(${schema.scenes.docMd}, ''), 260)`,
         sortOrder: schema.scenes.sortOrder,
         properties: schema.scenes.properties,
+        generalAccess: schema.scenes.generalAccess,
         updatedAt: schema.scenes.updatedAt,
         thumbnailKey: schema.scenes.thumbnailKey,
         version: schema.scenes.version,
@@ -153,6 +138,147 @@ export default async function SpacePage({ params, searchParams }: Props) {
       .orderBy(asc(schema.scenes.sortOrder), desc(schema.scenes.updatedAt))
       .limit(500),
   ]);
+
+  const colMap = new Map(allCollections.map((c) => [c.id, c]));
+  const crumbs: { id: string; name: string }[] = [];
+  for (let c = folder, depth = 0; c && depth < 20; depth++) {
+    crumbs.unshift({ id: c.id, name: c.name });
+    c = c.parentId ? (colMap.get(c.parentId) ?? null) : null;
+  }
+  const folders = search
+    ? []
+    : allCollections.filter((c) => (folder ? c.parentId === folder.id : c.parentId === null));
+
+  // Batch-load direct shares + active share links (zero N+1) for hover tooltips on cards.
+  const sceneIds = boards.map((b) => b.id);
+  const folderIds = folders.map((f) => f.id);
+  const [sShares, cShares, activeLinks] = await Promise.all([
+    sceneIds.length
+      ? db
+          .select({
+            sceneId: schema.sceneShares.sceneId,
+            principalType: schema.sceneShares.principalType,
+            principalId: schema.sceneShares.principalId,
+            role: schema.sceneShares.role,
+          })
+          .from(schema.sceneShares)
+          .where(inArray(schema.sceneShares.sceneId, sceneIds))
+      : Promise.resolve([]),
+    folderIds.length
+      ? db
+          .select({
+            collectionId: schema.collectionShares.collectionId,
+            principalType: schema.collectionShares.principalType,
+            principalId: schema.collectionShares.principalId,
+            role: schema.collectionShares.role,
+          })
+          .from(schema.collectionShares)
+          .where(inArray(schema.collectionShares.collectionId, folderIds))
+      : Promise.resolve([]),
+    sceneIds.length
+      ? db
+          .select({
+            id: schema.shareLinks.id,
+            sceneId: schema.shareLinks.sceneId,
+            role: schema.shareLinks.role,
+          })
+          .from(schema.shareLinks)
+          .where(
+            and(
+              inArray(schema.shareLinks.sceneId, sceneIds),
+              isNull(schema.shareLinks.revokedAt),
+              sql`${schema.shareLinks.expiresAt} > now()`,
+            ),
+          )
+      : Promise.resolve([]),
+  ]);
+
+  const userPrincipalIds = [
+    ...new Set(
+      [...sShares, ...cShares].filter((s) => s.principalType === "user").map((s) => s.principalId),
+    ),
+  ];
+  const groupPrincipalIds = [
+    ...new Set(
+      [...sShares, ...cShares].filter((s) => s.principalType === "group").map((s) => s.principalId),
+    ),
+  ];
+  const [sharedUsers, sharedGroups] = await Promise.all([
+    userPrincipalIds.length
+      ? db
+          .select({ id: schema.users.id, name: schema.users.name })
+          .from(schema.users)
+          .where(inArray(schema.users.id, userPrincipalIds))
+      : Promise.resolve([]),
+    groupPrincipalIds.length
+      ? db
+          .select({ id: schema.groups.id, name: schema.groups.name })
+          .from(schema.groups)
+          .where(inArray(schema.groups.id, groupPrincipalIds))
+      : Promise.resolve([]),
+  ]);
+  const userNameById = new Map(sharedUsers.map((u) => [u.id, u.name]));
+  const groupNameById = new Map(sharedGroups.map((g) => [g.id, g.name]));
+
+  const sceneShareMap = new Map<string, ShareEntry[]>();
+  for (const b of boards) {
+    if (b.generalAccess !== "restricted") {
+      sceneShareMap.set(b.id, [
+        { id: "company", kind: "company", label: "Everyone signed in", role: b.generalAccess },
+      ]);
+    }
+  }
+  for (const s of sShares) {
+    const arr = sceneShareMap.get(s.sceneId) ?? [];
+    arr.push({
+      id: `${s.principalType}:${s.principalId}`,
+      kind: s.principalType === "group" ? "group" : "user",
+      label:
+        s.principalType === "group"
+          ? (groupNameById.get(s.principalId) ?? "Group")
+          : (userNameById.get(s.principalId) ?? "Member"),
+      role: s.role,
+    });
+    sceneShareMap.set(s.sceneId, arr);
+  }
+  for (const lnk of activeLinks) {
+    const arr = sceneShareMap.get(lnk.sceneId) ?? [];
+    arr.push({ id: `link:${lnk.id}`, kind: "link", label: "Active share link", role: lnk.role });
+    sceneShareMap.set(lnk.sceneId, arr);
+  }
+
+  const folderShareMap = new Map<string, ShareEntry[]>();
+  for (const s of cShares) {
+    const arr = folderShareMap.get(s.collectionId) ?? [];
+    arr.push({
+      id: `${s.principalType}:${s.principalId}`,
+      kind: s.principalType === "group" ? "group" : "user",
+      label:
+        s.principalType === "group"
+          ? (groupNameById.get(s.principalId) ?? "Group")
+          : (userNameById.get(s.principalId) ?? "Member"),
+      role: s.role,
+    });
+    folderShareMap.set(s.collectionId, arr);
+  }
+
+  const allTags = [
+    ...new Set(
+      boards.flatMap((b) =>
+        Array.isArray(b.properties?.tags) ? b.properties.tags.map((t) => String(t).trim()) : [],
+      ),
+    ),
+  ]
+    .filter(Boolean)
+    .sort()
+    .slice(0, 12);
+
+  const visibleBoards = tagFilter
+    ? boards.filter(
+        (b) =>
+          Array.isArray(b.properties?.tags) && b.properties.tags.map(String).includes(tagFilter),
+      )
+    : boards;
 
   const spaceLabel = space.type === "personal" ? "Personal space" : space.name;
 
@@ -245,86 +371,13 @@ export default async function SpacePage({ params, searchParams }: Props) {
                     <Link
                       href={`/spaces/${spaceId}?view=trash`}
                       data-testid="trash-link"
-                      className={button("ghost")}
+                      className={button("ghost", "sm")}
                       title="View deleted boards and folders"
                     >
                       <Trash2 className="h-4 w-4" aria-hidden />
                       Trash
                     </Link>
-                    {/* a new folder changes the key: the popup starts closed again */}
-                    <details key={`new-folder-${folders.length}`} className="relative">
-                      <summary className={button("secondary")}>
-                        <Folder className="h-4 w-4" aria-hidden />
-                        New folder
-                      </summary>
-                      <form action={createFolder} className={cx(menuPanel, "w-72 gap-2 p-3")}>
-                        <input type="hidden" name="spaceId" value={spaceId} />
-                        <input type="hidden" name="parentId" value={folder?.id ?? ""} />
-                        <label
-                          className="text-xs font-medium text-stone-600"
-                          htmlFor="new-folder-name"
-                        >
-                          Folder name
-                        </label>
-                        <div className="flex gap-2">
-                          <input
-                            id="new-folder-name"
-                            name="name"
-                            required
-                            maxLength={200}
-                            placeholder="Folder name"
-                            className={inputClass}
-                          />
-                          <button type="submit" className={button("primary")}>
-                            Create
-                          </button>
-                        </div>
-                      </form>
-                    </details>
-                    <form action={createDoc}>
-                      <input type="hidden" name="spaceId" value={spaceId} />
-                      <input type="hidden" name="folderId" value={folder?.id ?? ""} />
-                      <button
-                        type="submit"
-                        className={button("secondary")}
-                        data-testid="new-doc-button"
-                      >
-                        <FileText className="h-4 w-4" aria-hidden />
-                        New doc
-                      </button>
-                    </form>
-                    <details className="relative">
-                      <summary data-testid="templates-menu" className={button("secondary")}>
-                        Templates
-                      </summary>
-                      <div className={cx(menuPanel, "w-72 gap-1 p-2")}>
-                        {DOC_TEMPLATES.map((tpl) => (
-                          <form key={tpl.id} action={createDoc}>
-                            <input type="hidden" name="spaceId" value={spaceId} />
-                            <input type="hidden" name="folderId" value={folder?.id ?? ""} />
-                            <input type="hidden" name="template" value={tpl.id} />
-                            <button
-                              type="submit"
-                              data-testid={`template-${tpl.id}`}
-                              className={cx(menuItem, "flex-col items-start gap-0.5 py-2")}
-                            >
-                              <span className="font-medium text-stone-900">{tpl.name}</span>
-                              <span className="text-[11px] font-normal text-stone-500">
-                                {tpl.description}
-                              </span>
-                            </button>
-                          </form>
-                        ))}
-                      </div>
-                    </details>
-                    <form action={createBoard}>
-                      <input type="hidden" name="spaceId" value={spaceId} />
-                      <input type="hidden" name="folderId" value={folder?.id ?? ""} />
-                      <button type="submit" className={button("primary")}>
-                        <Plus className="h-4 w-4" aria-hidden />
-                        New board
-                      </button>
-                    </form>
+                    <NewItemMenu spaceId={spaceId} folderId={folder?.id ?? null} />
                   </>
                 )}
               </>
@@ -390,8 +443,9 @@ export default async function SpacePage({ params, searchParams }: Props) {
                           >
                             {f.name}
                           </Link>
+                          <SharedWithBadge entries={folderShareMap.get(f.id) ?? []} />
                           {editable && (
-                            <details className="relative z-10" data-menu>
+                            <details className="relative z-10 open:z-40" data-menu>
                               <summary className={menuTrigger} aria-label="Folder actions">
                                 {dots}
                               </summary>
@@ -443,22 +497,58 @@ export default async function SpacePage({ params, searchParams }: Props) {
             )}
 
             {boards.length > 0 && (
-              <div className="flex items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
                 <BasesViewSwitcher
                   spaceId={spaceId}
                   folderId={folder?.id ?? null}
                   current={activeView}
                   editable={editable}
                 />
+                {allTags.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                    <Link
+                      href={`/spaces/${spaceId}${folder ? `?folder=${folder.id}` : ""}${activeView !== "grid" ? `${folder ? "&" : "?"}view=${activeView}` : ""}`}
+                      className={cx(
+                        "rounded-md border px-2 py-1 font-medium transition-colors",
+                        !tagFilter
+                          ? "border-brand/40 bg-brand-soft text-brand-strong"
+                          : "border-stone-200 bg-surface text-stone-600 hover:bg-stone-50",
+                      )}
+                    >
+                      All
+                    </Link>
+                    {allTags.map((t) => {
+                      const qs = new URLSearchParams();
+                      if (folder) qs.set("folder", folder.id);
+                      if (activeView !== "grid") qs.set("view", activeView);
+                      qs.set("tag", t);
+                      const on = tagFilter === t;
+                      return (
+                        <Link
+                          key={t}
+                          href={`/spaces/${spaceId}?${qs.toString()}`}
+                          className={cx(
+                            "rounded-md border px-2 py-1 transition-colors",
+                            on
+                              ? "border-brand/40 bg-brand-soft font-medium text-brand-strong"
+                              : "border-stone-200 bg-surface text-stone-600 hover:bg-stone-50",
+                          )}
+                        >
+                          #{t}
+                        </Link>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             )}
 
-            {boards.length > 0 && activeView !== "grid" && (
+            {visibleBoards.length > 0 && activeView !== "grid" && (
               <BasesViewBody
                 mode={activeView}
                 folderId={folder?.id ?? null}
                 editable={editable}
-                items={boards.map((b) => ({
+                items={visibleBoards.map((b) => ({
                   id: b.id,
                   kind: b.kind === "doc" ? "doc" : "board",
                   title: b.title,
@@ -467,85 +557,128 @@ export default async function SpacePage({ params, searchParams }: Props) {
                   updatedAt: b.updatedAt.toISOString(),
                   thumbnailKey: b.thumbnailKey,
                   version: b.version,
+                  sharedWith: sceneShareMap.get(b.id) ?? [],
                 }))}
               />
             )}
 
-            {boards.length > 0 && activeView === "grid" && (
+            {visibleBoards.length > 0 && activeView === "grid" && (
               <section className="flex flex-col gap-3" aria-label="Boards">
                 {(folders.length > 0 || search) && (
                   <h2 className="text-xs font-semibold tracking-wide text-stone-500 uppercase">
-                    Boards
+                    Boards &amp; docs
                   </h2>
                 )}
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-                  {boards.map((b) => {
+                  {visibleBoards.map((b, idx) => {
                     const isDoc = b.kind === "doc";
                     const statusProp =
                       typeof b.properties?.status === "string" && b.properties.status
                         ? b.properties.status
-                        : null;
+                        : "";
                     const tagsProp = Array.isArray(b.properties?.tags)
-                      ? b.properties.tags.map(String).slice(0, 2)
+                      ? b.properties.tags.map(String)
                       : [];
+                    const snippet = isDoc
+                      ? b.docExcerpt
+                          .replace(/\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]/gi, "")
+                          .replace(/^#+\s*/gm, "")
+                          .replace(/-{2,}/g, " ")
+                          .replace(/[`*_>|[\]]/g, "")
+                          .replace(/\s+/g, " ")
+                          .trim()
+                          .slice(0, 140)
+                      : "";
+                    const sharedEntries = sceneShareMap.get(b.id) ?? [];
                     return (
                       <Draggable key={b.id} item={{ kind: "scene", id: b.id }}>
-                        <div className="group relative flex flex-col rounded-xl border border-stone-200 bg-surface shadow-xs transition hover:border-stone-300 hover:shadow-md">
+                        <div className="group relative flex flex-col rounded-xl border border-stone-200 bg-surface transition-colors hover:border-stone-300 hover:shadow-sm">
                           <Link
                             href={isDoc ? `/d/${b.id}` : `/s/${b.id}`}
                             className="block after:absolute after:inset-0"
                             aria-label={b.title}
                           >
-                            <div className="flex aspect-[16/10] items-center justify-center overflow-hidden rounded-t-xl border-b border-stone-100 bg-surface p-3">
+                            <div className="flex aspect-[16/10] flex-col overflow-hidden rounded-t-xl border-b border-stone-100 bg-surface p-3.5">
                               {isDoc ? (
-                                <span
-                                  className="flex flex-col items-center gap-2 text-brand/70"
-                                  aria-hidden
-                                >
-                                  <FileText className="h-9 w-9" strokeWidth={1.5} />
-                                  <span className="rounded-full bg-brand-soft px-2 py-0.5 text-[10px] font-semibold text-brand-strong uppercase">
-                                    {statusProp ?? "Doc"}
-                                  </span>
-                                  {tagsProp.length > 0 && (
-                                    <span className="max-w-[140px] truncate text-[10px] text-stone-400">
-                                      {tagsProp.map((t) => `#${t}`).join(" ")}
-                                    </span>
-                                  )}
-                                </span>
+                                <div className="flex h-full flex-col justify-between">
+                                  <p
+                                    dir="auto"
+                                    className="line-clamp-4 text-xs leading-relaxed text-stone-500"
+                                  >
+                                    {snippet || "Empty document — click to start writing."}
+                                  </p>
+                                  <div className="flex flex-wrap items-center gap-1 pt-2">
+                                    {statusProp && (
+                                      <span className="rounded border border-stone-200 bg-stone-50 px-1.5 py-0.5 text-[10px] font-medium text-stone-700 capitalize">
+                                        {statusProp}
+                                      </span>
+                                    )}
+                                    {tagsProp.slice(0, 2).map((t) => (
+                                      <span
+                                        key={t}
+                                        className="rounded bg-brand-soft px-1.5 py-0.5 text-[10px] text-brand-strong"
+                                      >
+                                        #{t}
+                                      </span>
+                                    ))}
+                                  </div>
+                                </div>
                               ) : b.thumbnailKey ? (
                                 // biome-ignore lint/performance/noImgElement: private, permission-checked image
                                 <img
                                   src={`/api/scenes/${b.id}/thumbnail?v=${b.version}`}
                                   alt=""
-                                  className="board-thumb h-full w-full object-contain transition group-hover:scale-[1.02]"
+                                  className="board-thumb h-full w-full object-contain"
                                   loading="lazy"
                                 />
                               ) : (
                                 <span
-                                  className="flex flex-col items-center gap-1.5 text-stone-300"
+                                  className="flex h-full flex-col items-center justify-center gap-1.5 text-stone-300"
                                   aria-hidden
                                 >
-                                  <LayoutDashboard className="h-8 w-8" strokeWidth={1.5} />
+                                  <LayoutDashboard className="h-7 w-7" strokeWidth={1.5} />
                                   <span className="text-xs text-stone-400">Empty board</span>
                                 </span>
                               )}
                             </div>
                           </Link>
-                          <div className="flex items-center gap-2 py-2.5 ps-3.5 pe-1.5">
+                          <div className="flex items-center gap-2 py-2.5 ps-3 pe-1.5">
+                            {isDoc ? (
+                              <FileText className="h-4 w-4 shrink-0 text-emerald-600" aria-hidden />
+                            ) : (
+                              <LayoutDashboard
+                                className="h-4 w-4 shrink-0 text-brand"
+                                aria-hidden
+                              />
+                            )}
                             <div className="min-w-0 flex-1">
-                              <div className="truncate text-sm font-medium text-stone-900">
+                              <div
+                                dir="auto"
+                                className="truncate text-sm font-medium text-stone-900"
+                              >
                                 {b.title}
                               </div>
-                              <div className="text-xs text-stone-500">
-                                Edited {ago(b.updatedAt)}
+                              <div className="flex items-center gap-1.5 text-xs text-stone-500">
+                                <span>Edited {ago(b.updatedAt)}</span>
+                                {!isDoc && tagsProp.length > 0 && (
+                                  <span className="truncate text-[10px] text-brand-strong">
+                                    #{tagsProp[0]}
+                                  </span>
+                                )}
                               </div>
                             </div>
+                            <SharedWithBadge entries={sharedEntries} />
                             {editable && (
-                              <details className="relative z-10" data-menu>
+                              <details className="relative z-10 open:z-40" data-menu>
                                 <summary className={menuTrigger} aria-label="Board actions">
                                   {dots}
                                 </summary>
-                                <div className={cx(menuPanel, "bottom-10 mt-0 w-72")}>
+                                <div
+                                  className={cx(
+                                    menuPanel,
+                                    idx < 4 ? "top-full mt-1 w-72" : "bottom-10 mt-0 w-72",
+                                  )}
+                                >
                                   <form action={renameBoard} className="flex gap-2 p-1.5">
                                     <input type="hidden" name="sceneId" value={b.id} />
                                     <input
@@ -562,10 +695,16 @@ export default async function SpacePage({ params, searchParams }: Props) {
                                     </button>
                                   </form>
                                   <div className="my-1 h-px bg-stone-100" />
+                                  <CardMetaEditor
+                                    sceneId={b.id}
+                                    initialStatus={statusProp}
+                                    initialTags={tagsProp}
+                                  />
+                                  <div className="my-1 h-px bg-stone-100" />
                                   {sharer && (
                                     <ShareButton
                                       target={{ kind: "scene", id: b.id }}
-                                      label="Share board"
+                                      label="Share"
                                       icon={
                                         <Share2 className="h-4 w-4 text-stone-500" aria-hidden />
                                       }
@@ -575,11 +714,11 @@ export default async function SpacePage({ params, searchParams }: Props) {
                                   <form action={deleteBoard}>
                                     <input type="hidden" name="sceneId" value={b.id} />
                                     <ConfirmButton
-                                      message={`Delete board “${b.title}”?`}
+                                      message={`Delete “${b.title}”?`}
                                       className={menuDanger}
                                     >
                                       <Trash2 className="h-4 w-4" aria-hidden />
-                                      Delete board
+                                      Delete
                                     </ConfirmButton>
                                   </form>
                                 </div>

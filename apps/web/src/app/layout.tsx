@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import "./globals.css";
 import { THEME_SCRIPT } from "../lib/theme-script.ts";
 import { MenuCloser } from "./menu-closer.tsx";
+import { RouteProgress } from "./route-progress.tsx";
 
 export const metadata: Metadata = { title: "Sabbora", description: "Collaborative whiteboard" };
 
@@ -14,6 +15,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
       </head>
       <body className="min-h-dvh">
+        <RouteProgress />
         {children}
         <MenuCloser />
       </body>
