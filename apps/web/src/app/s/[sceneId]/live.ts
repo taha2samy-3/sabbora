@@ -54,6 +54,9 @@ export const releasePendingRender = (elementId: string) => releaseFn?.(elementId
 const RECENT_MS = 10 * 60_000;
 const SEND_EVERY_MS = 60;
 const POINTER_EVERY_MS = 40;
+const VIEWPORT_EVERY_MS = 80;
+
+export type FollowTarget = { userId: string; name: string };
 
 async function fetchTicket(sceneId: string): Promise<string | null> {
   const res = await fetch(`/api/scenes/${sceneId}/realtime`, { method: "POST" }).catch(() => null);
@@ -83,18 +86,29 @@ export function useLive(opts: {
   const [peers, setPeers] = useState<Peer[]>([]);
   const [connected, setConnected] = useState(false);
   const [aiStatus, setAiStatus] = useState<AiStatus>({ active: false });
+  const [following, setFollowing] = useState<FollowTarget | null>(null);
+  const [stoppedFollowing, setStoppedFollowing] = useState<FollowTarget | null>(null);
+  const [spotlight, setSpotlightState] = useState(false);
   const socketRef = useRef<Socket | null>(null);
   const roleRef = useRef(opts.role);
   roleRef.current = opts.role;
   const cb = useRef(opts);
   cb.current = opts;
   const lastPointer = useRef(0);
+  const lastViewport = useRef(0);
+  const lastVpKey = useRef("");
+  const followingRef = useRef<FollowTarget | null>(null);
+  followingRef.current = following;
+  const spotlightRef = useRef(false);
+  spotlightRef.current = spotlight;
+  const peerMapRef = useRef<Map<string, Peer>>(new Map());
 
   useEffect(() => {
     if (!api || !mod) return;
     const sent = new Map<string, number>(); // element id → version the others have
     for (const e of api.getSceneElementsIncludingDeleted()) sent.set(e.id, e.version);
     const peerMap = new Map<string, Peer>();
+    peerMapRef.current = peerMap;
     const fetching = new Set<string>();
     let timer: ReturnType<typeof setTimeout> | null = null;
     let peersFrame = 0;
@@ -250,9 +264,56 @@ export function useLive(opts: {
       }
     });
     socket.on("peer-left", ({ sid }: { sid: string }) => {
+      const left = peerMap.get(sid);
       peerMap.delete(sid);
       showPeers();
+      if (left && followingRef.current?.userId === left.userId) {
+        const stillHere = [...peerMap.values()].some((p) => p.userId === left.userId);
+        if (!stillHere) setFollowing(null);
+      }
     });
+    socket.on(
+      "viewport",
+      (vp: {
+        scrollX: number;
+        scrollY: number;
+        zoom: number;
+        width?: number;
+        height?: number;
+        userId: string;
+      }) => {
+        const target = followingRef.current;
+        if (!target || target.userId !== vp.userId) return;
+        const local = api.getAppState();
+        // fit presenter's visible center & zoom gently to viewer's viewport
+        let zoomVal = vp.zoom;
+        let scrollX = vp.scrollX;
+        let scrollY = vp.scrollY;
+        if (vp.width && vp.height && local.width && local.height) {
+          const cx = -vp.scrollX + vp.width / (2 * vp.zoom);
+          const cy = -vp.scrollY + vp.height / (2 * vp.zoom);
+          const fit = Math.min(local.width / vp.width, local.height / vp.height, 1);
+          zoomVal = Math.min(Math.max(vp.zoom * fit, 0.1), 10);
+          scrollX = local.width / (2 * zoomVal) - cx;
+          scrollY = local.height / (2 * zoomVal) - cy;
+        }
+        api.updateScene({
+          appState: { scrollX, scrollY, zoom: { value: zoomVal as never } },
+          captureUpdate: mod.CaptureUpdateAction.NEVER,
+        });
+      },
+    );
+    socket.on(
+      "spotlight",
+      ({ active, userId, name }: { active: boolean; userId: string; name: string }) => {
+        if (active) {
+          setStoppedFollowing(null);
+          setFollowing({ userId, name });
+        } else if (followingRef.current?.userId === userId) {
+          setFollowing(null);
+        }
+      },
+    );
     socket.on("pointer", (p: NonNullable<Peer["pointer"]> & { sid: string }) => {
       const peer = peerMap.get(p.sid);
       if (!peer) return;
@@ -289,6 +350,39 @@ export function useLive(opts: {
       });
     releaseFn = (elementId) => socket.emit("render-release", { elementId });
 
+    // local pan/wheel breaks "Follow me" automatically (non-blocking UX rule)
+    const breakFollow = () => {
+      const current = followingRef.current;
+      if (!current) return;
+      setFollowing(null);
+      setStoppedFollowing(current);
+    };
+    const onLocalPan = (e: Event) => {
+      if ((e.target as HTMLElement | null)?.closest?.(".excalidraw__canvas")) breakFollow();
+    };
+    window.addEventListener("wheel", onLocalPan, { capture: true, passive: true });
+    window.addEventListener("pointerdown", onLocalPan, { capture: true, passive: true });
+
+    // emit ephemeral viewport frames when spotlighting or when peers exist
+    const vpTimer = setInterval(() => {
+      if (!socket.connected) return;
+      if (!spotlightRef.current && peerMap.size === 0) return;
+      const now = Date.now();
+      if (now - lastViewport.current < VIEWPORT_EVERY_MS) return;
+      const st = api.getAppState();
+      const key = `${Math.round(st.scrollX)}:${Math.round(st.scrollY)}:${st.zoom.value.toFixed(2)}:${st.width}:${st.height}`;
+      if (key === lastVpKey.current) return;
+      lastVpKey.current = key;
+      lastViewport.current = now;
+      socket.volatile.emit("viewport", {
+        scrollX: st.scrollX,
+        scrollY: st.scrollY,
+        zoom: st.zoom.value,
+        width: st.width,
+        height: st.height,
+      });
+    }, VIEWPORT_EVERY_MS);
+
     return () => {
       closed = true;
       announce = null;
@@ -296,6 +390,9 @@ export function useLive(opts: {
       releaseFn = null;
       locks.clear();
       unsubscribe();
+      clearInterval(vpTimer);
+      window.removeEventListener("wheel", onLocalPan, { capture: true });
+      window.removeEventListener("pointerdown", onLocalPan, { capture: true });
       if (timer) clearTimeout(timer);
       if (peersFrame) cancelAnimationFrame(peersFrame);
       socket.close();
@@ -322,5 +419,29 @@ export function useLive(opts: {
     [],
   );
 
-  return { peers, connected, aiStatus, onPointerUpdate };
+  const followUser = useCallback((target: FollowTarget | null) => {
+    setStoppedFollowing(null);
+    setFollowing(target);
+  }, []);
+
+  const dismissStoppedFollow = useCallback(() => setStoppedFollowing(null), []);
+
+  const setSpotlight = useCallback((active: boolean) => {
+    setSpotlightState(active);
+    lastVpKey.current = "";
+    socketRef.current?.emit("spotlight", { active });
+  }, []);
+
+  return {
+    peers,
+    connected,
+    aiStatus,
+    onPointerUpdate,
+    following,
+    stoppedFollowing,
+    followUser,
+    dismissStoppedFollow,
+    spotlight,
+    setSpotlight,
+  };
 }

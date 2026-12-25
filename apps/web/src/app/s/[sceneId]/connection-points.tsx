@@ -82,14 +82,24 @@ export function ConnectionPoints({
     };
 
     // ---- drawing the dots ----
+    let cachedRect = canvas.getBoundingClientRect();
+    const updateRect = () => {
+      cachedRect = canvas.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      const w = Math.round(cachedRect.width * dpr);
+      const h = Math.round(cachedRect.height * dpr);
+      if (canvas.width !== w) canvas.width = w;
+      if (canvas.height !== h) canvas.height = h;
+    };
+    const ro = new ResizeObserver(updateRect);
+    ro.observe(canvas);
+    window.addEventListener("scroll", updateRect, { passive: true });
+    updateRect();
+
     const draw = () => {
       frame = 0;
-      const rect = canvas.getBoundingClientRect();
+      const rect = cachedRect;
       const dpr = window.devicePixelRatio || 1;
-      if (canvas.width !== Math.round(rect.width * dpr))
-        canvas.width = Math.round(rect.width * dpr);
-      if (canvas.height !== Math.round(rect.height * dpr))
-        canvas.height = Math.round(rect.height * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, rect.width, rect.height);
       if (!pointer || !shouldShow()) return;
@@ -274,6 +284,8 @@ export function ConnectionPoints({
 
     return () => {
       unsubscribe();
+      ro.disconnect();
+      window.removeEventListener("scroll", updateRect);
       if (frame) cancelAnimationFrame(frame);
       window.removeEventListener("pointermove", onPointerMove, { capture: true });
       window.removeEventListener("pointerdown", onPointerDown, { capture: true });

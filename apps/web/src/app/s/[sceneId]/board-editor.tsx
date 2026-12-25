@@ -13,14 +13,17 @@ import {
   ChevronRight,
   CloudCheck,
   Eye,
+  History,
   Loader2,
   MessageCircle,
   MonitorPlay,
   PanelRight,
   Pencil,
+  Radio,
   Share2,
   StickyNote,
   TriangleAlert,
+  X,
 } from "lucide-react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
@@ -36,6 +39,7 @@ import { BacklinksPanel } from "./backlinks-panel.tsx";
 import { goToElement } from "./board-links.ts";
 import { CommentsPanel } from "./comments/comments-panel.tsx";
 import { ConnectionPoints } from "./connection-points.tsx";
+import { HistoryPanel } from "./history/history-panel.tsx";
 import { useLive } from "./live.ts";
 import { MarkdownBlocks } from "./markdown/markdown-blocks.tsx";
 import { Minimap } from "./minimap.tsx";
@@ -161,6 +165,7 @@ export function BoardEditor(props: Props) {
   const [commentsHost, setCommentsHost] = useState<HTMLDivElement | null>(null);
   const [commentCount, setCommentCount] = useState(0);
   const [slidesHost, setSlidesHost] = useState<HTMLDivElement | null>(null);
+  const [historyHost, setHistoryHost] = useState<HTMLDivElement | null>(null);
   const [stage, setStage] = useState<HTMLDivElement | null>(null);
   const [presenting, setPresenting] = useState(false);
   // docked by default: an undocked sidebar closes on any click on the board, which would get in
@@ -754,34 +759,74 @@ export function BoardEditor(props: Props) {
           </button>
         )}
 
-        {/* who else is here */}
+        {/* who else is here (click avatar to follow their viewport) */}
         {others.length > 0 && (
-          <div
-            className="flex shrink-0 -space-x-2"
-            data-testid="presence"
-            title="Also on this board"
-          >
-            {others.slice(0, 5).map((p) => (
-              <span
-                key={p.userId}
-                title={p.lock ? `${p.name} (editing a block)` : p.name}
-                className="relative flex h-7 w-7 items-center justify-center rounded-full text-[10px] font-semibold text-white ring-2 ring-surface"
-                style={{ background: p.color }}
-              >
-                {initials(p.name)}
-                {p.lock && (
-                  <span
-                    className="absolute -end-0.5 -bottom-0.5 h-2.5 w-2.5 rounded-full bg-amber-400 ring-2 ring-surface"
-                    aria-hidden
-                  />
+          <div className="flex shrink-0 items-center gap-1.5" data-testid="presence">
+            {canEdit && (
+              <button
+                type="button"
+                data-testid="spotlight-toggle"
+                aria-pressed={live.spotlight}
+                onClick={() => live.setSpotlight(!live.spotlight)}
+                title={
+                  live.spotlight
+                    ? "Stop asking everyone to follow you"
+                    : "Spotlight: bring everyone to your view"
+                }
+                className={button(
+                  live.spotlight ? "primary" : "ghost",
+                  "sm",
+                  "h-7 gap-1 px-2 text-[11px]",
                 )}
-              </span>
-            ))}
-            {others.length > 5 && (
-              <span className="flex h-7 w-7 items-center justify-center rounded-full bg-stone-200 text-[10px] font-semibold text-stone-700 ring-2 ring-surface">
-                +{others.length - 5}
-              </span>
+              >
+                <Radio
+                  className={`h-3.5 w-3.5 ${live.spotlight ? "animate-pulse" : ""}`}
+                  aria-hidden
+                />
+                <span className="hidden md:inline">
+                  {live.spotlight ? "Spotlighting" : "Follow me"}
+                </span>
+              </button>
             )}
+            <div className="flex shrink-0 -space-x-2" title="Click someone to follow their view">
+              {others.slice(0, 5).map((p) => {
+                const isFollowed = live.following?.userId === p.userId;
+                return (
+                  <button
+                    key={p.userId}
+                    type="button"
+                    onClick={() =>
+                      live.followUser(isFollowed ? null : { userId: p.userId, name: p.name })
+                    }
+                    title={
+                      isFollowed
+                        ? `Stop following ${p.name}`
+                        : p.lock
+                          ? `Follow ${p.name} (editing a block)`
+                          : `Follow ${p.name}`
+                    }
+                    aria-pressed={isFollowed}
+                    className={`relative flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-[10px] font-semibold text-white ring-2 transition-transform hover:z-10 hover:scale-105 ${
+                      isFollowed ? "z-10 ring-brand" : "ring-surface"
+                    }`}
+                    style={{ background: p.color }}
+                  >
+                    {initials(p.name)}
+                    {p.lock && (
+                      <span
+                        className="absolute -end-0.5 -bottom-0.5 h-2.5 w-2.5 rounded-full bg-amber-400 ring-2 ring-surface"
+                        aria-hidden
+                      />
+                    )}
+                  </button>
+                );
+              })}
+              {others.length > 5 && (
+                <span className="flex h-7 w-7 items-center justify-center rounded-full bg-stone-200 text-[10px] font-semibold text-stone-700 ring-2 ring-surface">
+                  +{others.length - 5}
+                </span>
+              )}
+            </div>
           </div>
         )}
 
@@ -887,6 +932,13 @@ export function BoardEditor(props: Props) {
                 >
                   <MonitorPlay className="h-4 w-4" aria-hidden />
                 </mod.Sidebar.TabTrigger>
+                <mod.Sidebar.TabTrigger
+                  tab="history"
+                  title="Version history"
+                  data-testid="sidebar-tab-history"
+                >
+                  <History className="h-4 w-4" aria-hidden />
+                </mod.Sidebar.TabTrigger>
               </mod.DefaultSidebar.TabTriggers>
               <mod.Sidebar.Tab tab="notes" className="sab-notes-tab">
                 <div ref={setNotesHost} className="h-full min-h-0" />
@@ -896,6 +948,9 @@ export function BoardEditor(props: Props) {
               </mod.Sidebar.Tab>
               <mod.Sidebar.Tab tab="presentation" className="sab-notes-tab">
                 <div ref={setSlidesHost} className="h-full min-h-0" />
+              </mod.Sidebar.Tab>
+              <mod.Sidebar.Tab tab="history" className="sab-notes-tab">
+                <div ref={setHistoryHost} className="h-full min-h-0" />
               </mod.Sidebar.Tab>
             </mod.DefaultSidebar>
           )}
@@ -954,6 +1009,55 @@ export function BoardEditor(props: Props) {
             stage={stage}
             onPresentingChange={setPresenting}
           />
+        )}
+        {editorApi && (
+          <HistoryPanel
+            sceneId={sceneId}
+            canEdit={canEdit}
+            open={sidebarTab === "history"}
+            host={historyHost}
+          />
+        )}
+        {live.following && (
+          <div
+            role="status"
+            data-testid="follow-banner"
+            className="pointer-events-auto absolute bottom-4 left-1/2 z-40 flex -translate-x-1/2 items-center gap-2 rounded-full border border-brand/30 bg-surface/95 px-3.5 py-1.5 text-xs font-medium text-stone-800 shadow-lg backdrop-blur"
+          >
+            <Radio className="h-3.5 w-3.5 animate-pulse text-brand" aria-hidden />
+            <span>Following {live.following.name}</span>
+            <button
+              type="button"
+              onClick={() => live.followUser(null)}
+              className="cursor-pointer rounded-full bg-stone-100 px-2 py-0.5 text-[11px] hover:bg-stone-200"
+            >
+              Stop
+            </button>
+          </div>
+        )}
+        {!live.following && live.stoppedFollowing && (
+          <div
+            role="status"
+            data-testid="follow-stopped-banner"
+            className="pointer-events-auto absolute bottom-4 left-1/2 z-40 flex -translate-x-1/2 items-center gap-2 rounded-full border border-stone-200 bg-surface/95 px-3.5 py-1.5 text-xs text-stone-700 shadow-lg backdrop-blur"
+          >
+            <span>Stopped following {live.stoppedFollowing.name}</span>
+            <button
+              type="button"
+              onClick={() => live.followUser(live.stoppedFollowing)}
+              className="cursor-pointer rounded-full bg-brand-soft px-2 py-0.5 text-[11px] font-medium text-brand-strong hover:opacity-90"
+            >
+              Resume
+            </button>
+            <button
+              type="button"
+              onClick={() => live.dismissStoppedFollow()}
+              aria-label="Dismiss"
+              className="cursor-pointer rounded-full p-0.5 text-stone-400 hover:bg-stone-100 hover:text-stone-700"
+            >
+              <X className="h-3 w-3" aria-hidden />
+            </button>
+          </div>
         )}
         {removed && (
           <div

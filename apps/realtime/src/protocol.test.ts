@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { colorFor, elementsOf, lockOf, pointerOf, socketIdOf } from "./protocol.ts";
+import { colorFor, elementsOf, lockOf, pointerOf, socketIdOf, viewportOf } from "./protocol.ts";
 
 describe("elementsOf", () => {
   const ok = { id: "a", type: "rectangle", version: 2, versionNonce: 9 };
@@ -37,4 +37,12 @@ describe("pointerOf / lockOf / socketIdOf", () => {
     expect(socketIdOf("../../x")).toBeNull();
   });
   it("colors are stable", () => expect(colorFor("usr_1")).toBe(colorFor("usr_1")));
+  it("validates follow-me viewport payloads", () => {
+    expect(viewportOf({ scrollX: -120, scrollY: 40, zoom: 1.5, width: 1280, height: 720 })).toEqual(
+      { scrollX: -120, scrollY: 40, zoom: 1.5, width: 1280, height: 720 },
+    );
+    expect(viewportOf({ scrollX: 0, scrollY: 0, zoom: 0.01 })).toBeNull();
+    expect(viewportOf({ scrollX: 0, scrollY: 0, zoom: 50 })).toBeNull();
+    expect(viewportOf({ scrollX: Number.POSITIVE_INFINITY, scrollY: 0, zoom: 1 })).toBeNull();
+  });
 });

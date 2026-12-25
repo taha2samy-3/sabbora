@@ -82,13 +82,15 @@ Releases: v0.1.0, v0.2.0, v0.3.0, v0.4.0 (images and Helm chart on GHCR, created
 ### Phase A (Existing Backend → UI & Search)
 - [x] Sync `docs/STATUS.md` and `PLAN.md` to `v0.4.0` reality.
 - [x] Global search (`Cmd/Ctrl+K`, `/api/search`) + sidebar Backlinks/Links panel (`/api/scenes/[sceneId]/links`) + keyset-paginated search access check fixing ADR 0040's 200-hit limit (PR-A1).
-- [ ] Version History UI (`scene_versions`), Trash UI, Scoped Tokens UI (`allowed_*_ids`), Folder Rules/Style Defaults UI (PR-A2).
+- [x] Version History UI (`scene_versions` + diff preview + safety-backup restore), Trash UI (`?view=trash` + restore/purge), Scoped Tokens UI (`allowed_*_ids`), Folder Rules/Style Defaults UI (PR-A2).
 
 ### Phase B–E (Remaining Roadmap)
+- [x] Follow Me / Spotlight live viewport sync over volatile Socket.IO channel with auto-breakout and Resume pill (Phase B.2).
+- [x] Whiteboard speed foundations: DPR-capped bitmap proxy cache (`BUG-9`), `2048 px / 4 MP` cap + decode verification (`BUG-10`), `ResizeObserver` overlay cache (PR-C1).
 - [ ] Test Teams on a real tenant. Requires HTTPS on `APP_URL` and a user with permission to upload a custom app.
 - [ ] Test the Helm chart on a local test cluster (kind or k3d), **not** on the machine's current kube context (`do-fra1-prod`).
-- [ ] Mention notifications (in-app, email, Teams), Follow Me while presenting, workshop tools (timer, voting, reactions), PDF/PPTX slide exports.
-- [ ] Whiteboard improvements: hybrid bitmap proxy cache (`BUG-9`), tiled/decode guard (`BUG-10`), offline IndexedDB queue, dual-pane Doc+Canvas, Layers panel, WCAG 2.1 AA outline, `.drawio` import/export, `/embed/[token]`.
+- [ ] Mention notifications (in-app, email, Teams), workshop tools (timer, voting, reactions), PDF/PPTX slide exports.
+- [ ] Remaining whiteboard improvements: offline IndexedDB queue, dual-pane Doc+Canvas, Layers panel, WCAG 2.1 AA outline, `.drawio` import/export, `/embed/[token]`.
 - [ ] OAuth 2.1 for MCP (RFC 9728 / 8414 / 8707) and Shared Space Libraries (`space_libraries`).
 - [ ] `apps/worker` (BullMQ server-side rendering, thumbnails, exports), Admin Audit Log UI + SIEM export, OIDC Back-Channel Logout 1.0, SCIM 2.0, P0.10 security review, tools image shrink, air-gapped bundle (P4.8).
 
