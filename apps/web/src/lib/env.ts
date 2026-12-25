@@ -96,6 +96,11 @@ const schema = z.object({
   /** the Teams app id (a GUID) that `mise run teams:package` writes into the manifest */
   TEAMS_APP_ID: z.union([z.uuid(), z.literal("")]).default(""),
 
+  /** Optional OpenAI-compatible or Ollama embeddings endpoint for Smart Connections (Phase 5). */
+  EMBEDDING_API_URL: z.union([z.url(), z.literal("")]).default(""),
+  EMBEDDING_API_KEY: z.string().default(""),
+  EMBEDDING_MODEL: z.string().default("nomic-embed-text"),
+
   ROOT_EMAIL: z.email(),
   ROOT_PASSWORD: z.string().default(""),
   ROOT_LOGIN_ENABLED: bool(true),

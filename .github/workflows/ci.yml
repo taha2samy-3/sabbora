@@ -77,7 +77,7 @@ jobs:
             specs: e2e/sharing.spec.ts e2e/realtime.spec.ts
           - shard: links-teams
             smoke: false
-            specs: e2e/links.spec.ts e2e/teams.spec.ts
+            specs: e2e/links.spec.ts e2e/teams.spec.ts e2e/phase5.spec.ts
           - shard: mcp-docs
             smoke: false
             specs: e2e/mcp.spec.ts e2e/docs.spec.ts e2e/phase4b.spec.ts

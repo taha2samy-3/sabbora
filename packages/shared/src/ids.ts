@@ -24,6 +24,9 @@ export const ID_PREFIXES = {
   bookmark: "bmk",
   embedLink: "emb",
   workshopVote: "wsv",
+  pdfDoc: "pdf",
+  pdfAnnotation: "pan",
+  reviewCard: "rvc",
 } as const;
 
 export type IdKind = keyof typeof ID_PREFIXES;

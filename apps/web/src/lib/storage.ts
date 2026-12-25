@@ -78,4 +78,5 @@ export async function deleteObject(key: string): Promise<void> {
 export const keys = {
   sceneFile: (sceneId: string, fileId: string) => `scenes/${sceneId}/files/${fileId}`,
   thumbnail: (sceneId: string) => `scenes/${sceneId}/thumbnail.png`,
+  pdfDoc: (pdfId: string) => `pdfs/${pdfId}/document.pdf`,
 };
