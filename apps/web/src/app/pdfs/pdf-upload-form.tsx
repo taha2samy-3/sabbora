@@ -41,7 +41,7 @@ export function PdfUploadForm({ spaceId }: { spaceId: string }) {
         onChange={(e) => setTitle(e.target.value)}
         placeholder="Reference title (optional)"
         aria-label="PDF title"
-        className={`${inputClass} w-56`}
+        className={`${inputClass} min-w-52 flex-1 sm:max-w-xs`}
       />
       <input
         type="file"

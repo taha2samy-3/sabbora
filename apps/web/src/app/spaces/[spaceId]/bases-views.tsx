@@ -274,7 +274,10 @@ export function BasesViewBody({
 
   if (mode === "kanban") {
     return (
-      <div className="flex gap-3 overflow-x-auto pb-4" data-testid="bases-kanban">
+      <div
+        className="grid grid-cols-1 gap-3 pb-4 sm:grid-cols-2 lg:grid-cols-5"
+        data-testid="bases-kanban"
+      >
         {KANBAN_COLS.map((col) => {
           const cards = local.filter((it) => statusOf(it) === col.key);
           return (
@@ -289,7 +292,7 @@ export function BasesViewBody({
                 if (editable && dragId) void setStatus(dragId, col.key);
                 setDragId(null);
               }}
-              className="flex w-64 shrink-0 flex-col gap-2 rounded-xl border border-stone-200 bg-stone-50/80 p-3"
+              className="flex min-w-0 flex-col gap-2 rounded-xl border border-stone-200 bg-stone-50/80 p-3"
             >
               <div className="flex items-center justify-between px-1 text-xs font-semibold text-stone-700">
                 <span>{col.label}</span>

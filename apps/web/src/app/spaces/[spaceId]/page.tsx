@@ -294,10 +294,7 @@ export default async function SpacePage({ params, searchParams }: Props) {
                       </button>
                     </form>
                     <details className="relative">
-                      <summary
-                        data-testid="templates-menu"
-                        className={button("ghost", "sm", "h-9 px-2.5")}
-                      >
+                      <summary data-testid="templates-menu" className={button("secondary")}>
                         Templates
                       </summary>
                       <div className={cx(menuPanel, "w-72 gap-1 p-2")}>

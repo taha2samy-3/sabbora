@@ -32,7 +32,7 @@ export function WorkshopPanel({
   onClose: () => void;
 }) {
   const [state, setState] = useState<WorkshopState | null>(null);
-  const [remaining, setRemaining] = useState(0);
+  const [remaining, setRemaining] = useState(300);
   const [duration, setDuration] = useState(300);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [burst, setBurst] = useState<string | null>(null);
@@ -54,7 +54,7 @@ export function WorkshopPanel({
 
   useEffect(() => {
     if (!state?.timerRunning || !state.timerEndsAt) {
-      setRemaining(state?.timerDurationSec ?? 0);
+      setRemaining(state?.timerDurationSec ?? duration);
       return;
     }
     const tick = () => {
@@ -67,7 +67,7 @@ export function WorkshopPanel({
     tick();
     const id = window.setInterval(tick, 500);
     return () => window.clearInterval(id);
-  }, [state]);
+  }, [state, duration]);
 
   useEffect(() => {
     if (!api) return;
