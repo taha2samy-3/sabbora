@@ -11,7 +11,7 @@ import { BoardEditor } from "./board-editor.tsx";
 
 type Props = {
   params: Promise<{ sceneId: string }>;
-  searchParams: Promise<{ el?: string | string[] }>;
+  searchParams: Promise<{ el?: string | string[]; doc?: string | string[] }>;
 };
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
@@ -25,8 +25,9 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
 export default async function BoardPage({ params, searchParams }: Props) {
   const { sceneId } = await params;
-  const { el } = await searchParams;
+  const { el, doc } = await searchParams;
   const focus = typeof el === "string" && /^[A-Za-z0-9_-]{1,100}$/.test(el) ? el : null;
+  const initialDocId = typeof doc === "string" && /^scn_[0-9a-z]{20}$/.test(doc) ? doc : null;
   const { user } = await requireUser(`/s/${sceneId}${focus ? `?el=${focus}` : ""}`);
   const access = await sceneForUser(getDb(), user, sceneId);
   if (!access) notFound();
@@ -65,6 +66,7 @@ export default async function BoardPage({ params, searchParams }: Props) {
   return (
     <BoardEditor
       sceneId={scene.id}
+      spaceId={scene.spaceId}
       title={scene.title}
       version={scene.version}
       elements={scene.data.elements}
@@ -76,6 +78,7 @@ export default async function BoardPage({ params, searchParams }: Props) {
       crumbs={crumbs}
       userName={user.name}
       focusElementId={focus}
+      initialDocId={initialDocId}
     />
   );
 }

@@ -9,6 +9,7 @@ import { and, asc, count, desc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { HttpError } from "./http.ts";
 import { boardEvent } from "./live-events.ts";
+import { emitNotifications } from "./mentions.ts";
 
 export const MAX_COMMENT_LENGTH = 4000;
 export const MAX_THREADS_PER_SCENE = 2000;
@@ -179,6 +180,17 @@ export async function createThread(
     });
   });
   void boardEvent(sceneId, "comments");
+  if (mentioned.length) {
+    void emitNotifications(db, {
+      recipientIds: mentioned,
+      actorId: actor.id,
+      sceneId,
+      kind: "mention_comment",
+      title: "Mentioned you in a comment",
+      body: input.body,
+      url: `/s/${sceneId}?thread=${threadId}`,
+    }).catch(() => undefined);
+  }
   return threadId;
 }
 
@@ -207,11 +219,12 @@ export async function reply(
     .where(eq(schema.comments.threadId, threadId));
   if (n >= MAX_COMMENTS_PER_THREAD) throw new HttpError(409, "this thread is full");
   const id = newId("comment");
+  const mentioned = await realPeople(db, input.mentions);
   await db.insert(schema.comments).values({
     id,
     threadId,
     body: input.body,
-    mentions: await realPeople(db, input.mentions),
+    mentions: mentioned,
     viaAi,
     authorId: actor.id,
   });
@@ -221,6 +234,17 @@ export async function reply(
     .set({ updatedAt: new Date(), resolvedAt: null, resolvedBy: null })
     .where(eq(schema.commentThreads.id, threadId));
   void boardEvent(sceneId, "comments");
+  if (mentioned.length) {
+    void emitNotifications(db, {
+      recipientIds: mentioned,
+      actorId: actor.id,
+      sceneId,
+      kind: "mention_comment",
+      title: "Mentioned you in a reply",
+      body: input.body,
+      url: `/s/${sceneId}?thread=${threadId}`,
+    }).catch(() => undefined);
+  }
   return id;
 }
 

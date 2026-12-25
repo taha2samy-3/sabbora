@@ -22,6 +22,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { extractHeadings } from "../../../lib/doc-core.ts";
 import { useTheme } from "../../../lib/theme.ts";
+import { BookmarkButton } from "../../bookmark-button.tsx";
 import { CommandSearch } from "../../command-search.tsx";
 import { LocalGraphWidget } from "../../s/[sceneId]/local-graph.tsx";
 import { ShareButton } from "../../share/share-dialog.tsx";
@@ -46,6 +47,7 @@ const completeLinks: LinkCompleter = async (kind, q) => {
 
 type Props = {
   sceneId: string;
+  spaceId: string;
   initialTitle: string;
   initialMd: string;
   initialProperties: Record<string, unknown>;
@@ -60,6 +62,7 @@ const STATUS_OPTS = ["", "draft", "in-review", "accepted", "deprecated"];
 
 export function DocEditor({
   sceneId,
+  spaceId,
   initialTitle,
   initialMd,
   initialProperties,
@@ -266,6 +269,7 @@ export function DocEditor({
         >
           <SlidersHorizontal className="h-4 w-4" aria-hidden />
         </button>
+        <BookmarkButton kind="doc" targetId={sceneId} label={title} spaceId={spaceId} />
         <button
           type="button"
           onClick={() => setShowToc((v) => !v)}

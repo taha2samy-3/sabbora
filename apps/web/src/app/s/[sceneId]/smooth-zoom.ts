@@ -20,6 +20,8 @@ export function smoothZoom(api: ExcalidrawImperativeAPI) {
   let timer = 0;
   let mine = false;
   const hold = () => {
+    // Empty boards have nothing expensive to rasterize; avoid a redundant scene update on click.
+    if (!api.getSceneElements().length) return;
     if (!api.getAppState().shouldCacheIgnoreZoom) {
       // set before Excalidraw handles the event, so this very step uses the cached drawing
       api.updateScene({ appState: { shouldCacheIgnoreZoom: true } });

@@ -8,6 +8,7 @@ import { getDb } from "../../../lib/db.ts";
 import { extractHeadings } from "../../../lib/doc-core.ts";
 import { requireUser } from "../../../lib/session.ts";
 import { AppHeader } from "../../app-header.tsx";
+import { BookmarkButton } from "../../bookmark-button.tsx";
 import { DocPreview } from "../../d/[sceneId]/doc-preview.tsx";
 import { button, cx } from "../../ui.tsx";
 
@@ -62,9 +63,17 @@ export default async function BookReaderPage({ params, searchParams }: Props) {
             >
               ← Back to folder
             </Link>
-            <h1 dir="auto" className="mt-1 truncate text-sm font-semibold text-stone-900">
-              {folder.name}
-            </h1>
+            <div className="mt-1 flex items-center justify-between gap-2">
+              <h1 dir="auto" className="truncate text-sm font-semibold text-stone-900">
+                {folder.name}
+              </h1>
+              <BookmarkButton
+                kind="book"
+                targetId={folder.id}
+                label={folder.name}
+                spaceId={folder.spaceId}
+              />
+            </div>
           </div>
           <nav className="min-h-0 flex-1 overflow-y-auto p-2" aria-label="Chapters">
             <ol className="flex flex-col gap-0.5 text-sm">

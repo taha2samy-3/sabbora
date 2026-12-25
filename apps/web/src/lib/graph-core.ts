@@ -105,60 +105,92 @@ export function layoutGraph(
 
   const iterations = Math.min(60, Math.max(20, Math.floor(1800 / n)));
   const k = Math.sqrt((width * height) / n) * 0.55;
+  const k2 = k * k;
+  const invK = 1 / k;
+
+  // Flat typed arrays eliminate per-iteration object/Map allocations and string hash lookups.
+  const indexById = new Map<string, number>();
+  const px = new Float64Array(n);
+  const py = new Float64Array(n);
+  const dx = new Float64Array(n);
+  const dy = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    const id = (nodes[i] as { id: string }).id;
+    indexById.set(id, i);
+    const angle = (2 * Math.PI * i) / n;
+    px[i] = cx + Math.cos(angle) * radius;
+    py[i] = cy + Math.sin(angle) * radius;
+  }
+
+  const edgeU: number[] = [];
+  const edgeV: number[] = [];
+  for (const e of edges) {
+    const u = indexById.get(e.from);
+    const v = indexById.get(e.to);
+    if (u === undefined || v === undefined) continue;
+    edgeU.push(u);
+    edgeV.push(v);
+  }
+  const edgeCount = edgeU.length;
+  const maxX = width - 48;
+  const maxY = height - 48;
+
   for (let step = 0; step < iterations; step++) {
-    const disp = new Map<string, { dx: number; dy: number }>();
-    for (const node of nodes) disp.set(node.id, { dx: 0, dy: 0 });
+    dx.fill(0);
+    dy.fill(0);
     // repulsion
     for (let i = 0; i < n; i++) {
-      const a = nodes[i] as { id: string };
-      const pa = pos.get(a.id) as { x: number; y: number };
-      const da = disp.get(a.id) as { dx: number; dy: number };
+      const pxi = px[i] as number;
+      const pyi = py[i] as number;
+      let dxi = dx[i] as number;
+      let dyi = dy[i] as number;
       for (let j = i + 1; j < n; j++) {
-        const b = nodes[j] as { id: string };
-        const pb = pos.get(b.id) as { x: number; y: number };
-        const db = disp.get(b.id) as { dx: number; dy: number };
-        const vx = pa.x - pb.x || 0.01;
-        const vy = pa.y - pb.y || 0.01;
-        const dist = Math.hypot(vx, vy) || 0.01;
-        const f = (k * k) / dist;
-        const fx = (vx / dist) * f;
-        const fy = (vy / dist) * f;
-        da.dx += fx;
-        da.dy += fy;
-        db.dx -= fx;
-        db.dy -= fy;
+        const vx = pxi - (px[j] as number) || 0.01;
+        const vy = pyi - (py[j] as number) || 0.01;
+        const dist2 = vx * vx + vy * vy || 0.0001;
+        const factor = k2 / dist2;
+        const fx = vx * factor;
+        const fy = vy * factor;
+        dxi += fx;
+        dyi += fy;
+        dx[j] = (dx[j] as number) - fx;
+        dy[j] = (dy[j] as number) - fy;
       }
+      dx[i] = dxi;
+      dy[i] = dyi;
     }
     // attraction
-    for (const e of edges) {
-      const pa = pos.get(e.from);
-      const pb = pos.get(e.to);
-      const da = disp.get(e.from);
-      const db = disp.get(e.to);
-      if (!pa || !pb || !da || !db) continue;
-      const vx = pa.x - pb.x;
-      const vy = pa.y - pb.y;
+    for (let e = 0; e < edgeCount; e++) {
+      const u = edgeU[e] as number;
+      const v = edgeV[e] as number;
+      const vx = (px[u] as number) - (px[v] as number);
+      const vy = (py[u] as number) - (py[v] as number);
       const dist = Math.hypot(vx, vy) || 0.01;
-      const f = (dist * dist) / k;
-      const fx = (vx / dist) * f;
-      const fy = (vy / dist) * f;
-      da.dx -= fx;
-      da.dy -= fy;
-      db.dx += fx;
-      db.dy += fy;
+      const factor = dist * invK;
+      const fx = vx * factor;
+      const fy = vy * factor;
+      dx[u] = (dx[u] as number) - fx;
+      dy[u] = (dy[u] as number) - fy;
+      dx[v] = (dx[v] as number) + fx;
+      dy[v] = (dy[v] as number) + fy;
     }
     // gentle gravity + step clamp
     const temp = 12 * (1 - step / iterations) + 2;
-    for (const node of nodes) {
-      const p = pos.get(node.id) as { x: number; y: number };
-      const d = disp.get(node.id) as { dx: number; dy: number };
-      d.dx += (cx - p.x) * 0.05;
-      d.dy += (cy - p.y) * 0.05;
-      const len = Math.hypot(d.dx, d.dy) || 0.01;
-      const cap = Math.min(len, temp);
-      p.x = Math.min(width - 48, Math.max(48, p.x + (d.dx / len) * cap));
-      p.y = Math.min(height - 48, Math.max(48, p.y + (d.dy / len) * cap));
+    for (let i = 0; i < n; i++) {
+      const x = px[i] as number;
+      const y = py[i] as number;
+      const dxi = (dx[i] as number) + (cx - x) * 0.05;
+      const dyi = (dy[i] as number) + (cy - y) * 0.05;
+      const len = Math.hypot(dxi, dyi) || 0.01;
+      const scale = len < temp ? 1 : temp / len;
+      const nx = x + dxi * scale;
+      const ny = y + dyi * scale;
+      px[i] = Math.min(maxX, Math.max(48, nx));
+      py[i] = Math.min(maxY, Math.max(48, ny));
     }
+  }
+  for (let i = 0; i < n; i++) {
+    pos.set((nodes[i] as { id: string }).id, { x: px[i] as number, y: py[i] as number });
   }
   return pos;
 }

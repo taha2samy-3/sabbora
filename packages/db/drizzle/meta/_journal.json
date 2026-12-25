@@ -71,6 +71,13 @@
       "when": 1798227961992,
       "tag": "0009_docs_and_books",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798232000000,
+      "tag": "0010_notifications_and_bookmarks",
+      "breakpoints": true
     }
   ]
 }

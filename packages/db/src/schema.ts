@@ -563,3 +563,48 @@ export const userLibraries = pgTable("user_libraries", {
   version: integer("version").notNull().default(0),
   updatedAt: ts("updated_at").notNull().defaultNow(),
 });
+
+// ── Phase 4A: Mention notifications & user bookmarks / saved Split workspaces ──
+
+export type NotificationKind = "mention_comment" | "mention_doc" | "system";
+export type BookmarkKind = "board" | "doc" | "folder" | "book" | "workspace";
+
+/** In-app notifications (comment @mentions, doc @mentions, system events). */
+export const notifications = pgTable(
+  "notifications",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    actorId: text("actor_id").references(() => users.id, { onDelete: "set null" }),
+    sceneId: text("scene_id").references(() => scenes.id, { onDelete: "cascade" }),
+    kind: text("kind").$type<NotificationKind>().notNull(),
+    title: text("title").notNull(),
+    body: text("body").notNull().default(""),
+    url: text("url").notNull(),
+    readAt: ts("read_at"),
+    createdAt: createdAt(),
+  },
+  (t) => [index("notifications_user_read_created_idx").on(t.userId, t.readAt, t.createdAt)],
+);
+
+/** Personal bookmarks and saved Split View (Doc | Canvas) workspaces. */
+export const bookmarks = pgTable(
+  "bookmarks",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    kind: text("kind").$type<BookmarkKind>().notNull(),
+    targetId: text("target_id").notNull(),
+    label: text("label").notNull(),
+    meta: jsonb("meta").$type<Record<string, unknown>>().notNull().default({}),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex("bookmarks_user_kind_target_uq").on(t.userId, t.kind, t.targetId),
+    index("bookmarks_user_created_idx").on(t.userId, t.createdAt),
+  ],
+);
