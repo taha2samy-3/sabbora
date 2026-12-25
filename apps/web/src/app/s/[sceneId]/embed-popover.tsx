@@ -1,8 +1,8 @@
 "use client";
 // Export / Import / Embed menu on a board (PPTX, PDF slides, .drawio, tokenized /embed/[token]).
-import { Code2, Download, FileSliders, Upload } from "lucide-react";
+import { Code2, Download, FileSliders, LayoutTemplate, Loader2, Upload } from "lucide-react";
 import { useRef, useState } from "react";
-import { cx, iconButton, menuItem, menuPanel, Tip } from "../../ui.tsx";
+import { button, cx, iconButton, inputClass, menuItem, menuPanel, Tip } from "../../ui.tsx";
 
 export function BoardActionsMenu({
   sceneId,
@@ -15,7 +15,37 @@ export function BoardActionsMenu({
 }) {
   const fileRef = useRef<HTMLInputElement>(null);
   const [embedSnippet, setEmbedSnippet] = useState<string | null>(null);
+  const [tplOpen, setTplOpen] = useState(false);
+  const [tplName, setTplName] = useState("");
+  const [tplDesc, setTplDesc] = useState("");
+  const [tplSaving, setTplSaving] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
+
+  const saveAsTemplate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const name = tplName.trim();
+    if (!name || tplSaving) return;
+    setTplSaving(true);
+    setMsg(null);
+    try {
+      const res = await fetch("/api/templates", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ sceneId, name, description: tplDesc.trim() }),
+      });
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { error?: string };
+        setMsg(err.error ?? "Could not save template");
+        return;
+      }
+      setTplName("");
+      setTplDesc("");
+      setTplOpen(false);
+      setMsg(`Saved template “${name}”`);
+    } finally {
+      setTplSaving(false);
+    }
+  };
 
   const importDrawio = async (file: File) => {
     const xml = await file.text();
@@ -53,7 +83,7 @@ export function BoardActionsMenu({
         className={cx(iconButton(false, "md"), "list-none [&::-webkit-details-marker]:hidden")}
         aria-label="Export, import, and embed"
       >
-        <Tip label="Export PPTX / PDF / .drawio or embed" align="end">
+        <Tip label="Export, import, embed & save template" align="end">
           <span className="inline-flex h-9 w-9 items-center justify-center group-open/menu:[&_[role=tooltip]]:hidden">
             <Download className="h-[18px] w-[18px]" aria-hidden />
           </span>
@@ -77,6 +107,62 @@ export function BoardActionsMenu({
           <Download className="h-4 w-4 text-stone-500" aria-hidden />
           Export .drawio XML
         </a>
+        {canEdit && (
+          <>
+            <div className="my-1 h-px bg-stone-100" />
+            {tplOpen ? (
+              <form onSubmit={(e) => void saveAsTemplate(e)} className="space-y-1.5 px-1.5 py-1">
+                <input
+                  value={tplName}
+                  onChange={(e) => setTplName(e.target.value)}
+                  placeholder="Template name"
+                  aria-label="Template name"
+                  required
+                  maxLength={120}
+                  className={cx(inputClass, "h-8 text-xs")}
+                />
+                <input
+                  value={tplDesc}
+                  onChange={(e) => setTplDesc(e.target.value)}
+                  placeholder="Short description (optional)"
+                  aria-label="Template description"
+                  maxLength={300}
+                  className={cx(inputClass, "h-8 text-xs")}
+                />
+                <div className="flex gap-1.5">
+                  <button
+                    type="submit"
+                    disabled={tplSaving}
+                    className={button("primary", "sm", "flex-1")}
+                  >
+                    {tplSaving && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />}
+                    Save template
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTplOpen(false)}
+                    className={button("ghost", "sm")}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <button
+                type="button"
+                data-testid="save-as-template-btn"
+                onClick={() => {
+                  setTplOpen(true);
+                  setMsg(null);
+                }}
+                className={menuItem}
+              >
+                <LayoutTemplate className="h-4 w-4 text-brand" aria-hidden />
+                Save board as template
+              </button>
+            )}
+          </>
+        )}
         {canEdit && (
           <>
             <button type="button" onClick={() => fileRef.current?.click()} className={menuItem}>

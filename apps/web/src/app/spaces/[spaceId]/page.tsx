@@ -1,6 +1,6 @@
 import { schema } from "@sabbora/db";
 import { canEdit, canGrant } from "@sabbora/shared";
-import { and, asc, desc, eq, ilike, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, ilike, inArray, isNull, or, sql } from "drizzle-orm";
 import {
   ChevronRight,
   FileText,
@@ -15,6 +15,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { collectionInSpace, folderRoleFor } from "../../../lib/access.ts";
 import { getDb } from "../../../lib/db.ts";
+import { BUILTIN_TEMPLATES } from "../../../lib/mcp/templates.ts";
 import { requireUser } from "../../../lib/session.ts";
 import { listTrashOp } from "../../../lib/workspace-ops.ts";
 import { AppHeader } from "../../app-header.tsx";
@@ -104,7 +105,7 @@ export default async function SpacePage({ params, searchParams }: Props) {
 
   // Load space metadata + all active collections in one roundtrip for instant breadcrumb traversal.
   const search = q?.trim();
-  const [allCollections, boards] = await Promise.all([
+  const [allCollections, boards, customTemplates] = await Promise.all([
     db
       .select()
       .from(schema.collections)
@@ -137,7 +138,38 @@ export default async function SpacePage({ params, searchParams }: Props) {
       )
       .orderBy(asc(schema.scenes.sortOrder), desc(schema.scenes.updatedAt))
       .limit(500),
+    editable
+      ? db
+          .select({
+            id: schema.templates.id,
+            name: schema.templates.name,
+            description: schema.templates.description,
+          })
+          .from(schema.templates)
+          .where(
+            and(
+              eq(schema.templates.kind, "template"),
+              or(eq(schema.templates.spaceId, spaceId), isNull(schema.templates.spaceId)),
+            ),
+          )
+          .orderBy(desc(schema.templates.createdAt))
+          .limit(30)
+      : Promise.resolve([]),
   ]);
+  const boardTemplates = [
+    ...customTemplates.map((t) => ({
+      id: t.id,
+      name: t.name,
+      description: t.description || "Saved custom board template",
+      custom: true,
+    })),
+    ...BUILTIN_TEMPLATES.map((t) => ({
+      id: t.id,
+      name: t.name,
+      description: t.description,
+      custom: false,
+    })),
+  ];
 
   const colMap = new Map(allCollections.map((c) => [c.id, c]));
   const crumbs: { id: string; name: string }[] = [];
@@ -377,7 +409,11 @@ export default async function SpacePage({ params, searchParams }: Props) {
                       <Trash2 className="h-4 w-4" aria-hidden />
                       Trash
                     </Link>
-                    <NewItemMenu spaceId={spaceId} folderId={folder?.id ?? null} />
+                    <NewItemMenu
+                      spaceId={spaceId}
+                      folderId={folder?.id ?? null}
+                      boardTemplates={boardTemplates}
+                    />
                   </>
                 )}
               </>
