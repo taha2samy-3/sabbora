@@ -32,6 +32,7 @@ import {
   withMeta,
 } from "./cad.ts";
 import { registerCollabMcpTools } from "./collab-tools.ts";
+import { registerDocMcpTools } from "./doc-tools.ts";
 import {
   bump,
   type El,
@@ -1295,6 +1296,7 @@ export function buildMcpServer(actor: Actor) {
   registerExtraMcpTools(server, db, actor, appUrl);
   registerLibraryMcpTools(server, db, actor);
   registerCollabMcpTools(server, db, actor);
+  registerDocMcpTools(server, db, actor, appUrl);
 
   // Prompts: ready workflows ("skills") a client can offer
   const prompt = (txt: string) => ({
@@ -1435,6 +1437,34 @@ are plain shapes.`),
 2. Plan 3-8 slides: a title slide, then one idea per slide. Each slide is a 16:9 frame (e.g. 1600x900) made with create_frame around the elements it shows; add short titles with add_shapes text where needed. Keep frames apart (no overlap).
 3. reorder_slides in talk order and name frames clearly ("1 · Overview").
 4. Tell the user to open the Presentation tab and press Present (arrows to move, Esc to leave).`),
+  );
+
+  server.registerPrompt(
+    "write_technical_book",
+    {
+      title: "Write a technical book with chapters and live diagrams",
+      description:
+        "Create a Book Mode folder with flowing Markdown Docs and linked Excalidraw architecture boards embedded inside each chapter.",
+      argsSchema: {
+        topic: z.string().describe("book topic, e.g. BFF, PKCE, Keycloak & Envoy"),
+        folder_path: z.string().optional().describe("nested folder path for the book"),
+        language: z
+          .string()
+          .optional()
+          .describe("e.g. Egyptian Arabic with English technical terms"),
+      },
+    },
+    ({ topic, folder_path, language }) =>
+      prompt(`Write a structured technical book about: ${topic}${language ? ` (in ${language})` : ""}.
+
+1. Create/reuse the folder via create_folder (${folder_path ? `"${folder_path}"` : "choose a clean path"}).
+2. Design 4-8 ordered chapters building concepts chronologically with zero forward references.
+3. For each chapter:
+   - Use create_doc for rich flowing prose (never cram long book prose into canvas SVG boxes!).
+   - Set Obsidian properties ({ status: "accepted", tags: [...], service: "..." }).
+   - Create a linked Excalidraw board via create_board for the chapter's key diagram (simple clean diagrams, bound arrows, zero overlap).
+   - Call embed_board_in_doc to embed ![[board:<id>]] cleanly under the relevant heading.
+4. Finish with reorder_book_chapters so the folder opens straight in Book Mode, and return the book_url.`),
   );
 
   return server;

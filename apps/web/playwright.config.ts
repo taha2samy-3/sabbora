@@ -3,6 +3,7 @@ import { defineConfig } from "@playwright/test";
 // E2E against the running stack (mise run up + mise run dev, or mise run up:all).
 export default defineConfig({
   testDir: "e2e",
+  testIgnore: process.env.PW_PERF ? [] : ["**/perf.spec.ts"],
   timeout: 90_000,
   expect: { timeout: 15_000 },
   fullyParallel: false,

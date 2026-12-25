@@ -60,7 +60,7 @@ export function DocPreview({
   md: string;
   canEdit: boolean;
   dark: boolean;
-  onChangeMd: (next: string) => void;
+  onChangeMd?: (next: string) => void;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const segments = useMemo(() => splitSegments(md), [md]);
@@ -125,7 +125,12 @@ export function DocPreview({
 
   const onClick = (e: React.MouseEvent) => {
     const target = e.target as HTMLElement;
-    if (target.tagName === "INPUT" && (target as HTMLInputElement).type === "checkbox" && canEdit) {
+    if (
+      target.tagName === "INPUT" &&
+      (target as HTMLInputElement).type === "checkbox" &&
+      canEdit &&
+      onChangeMd
+    ) {
       const idx = Number.parseInt((target as HTMLInputElement).dataset.taskIndex ?? "-1", 10);
       if (idx >= 0) {
         const next = toggleTask(md, idx);

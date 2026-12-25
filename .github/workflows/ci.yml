@@ -61,10 +61,26 @@ jobs:
           cache-to: type=gha,mode=max,scope=${{ matrix.name }}
 
   e2e:
-    name: Compose stack + smoke tests
+    name: E2E (${{ matrix.shard }})
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 25
     needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: core-editor
+            smoke: true
+            specs: e2e/board.spec.ts e2e/dashboard.spec.ts
+          - shard: collab-sharing
+            smoke: false
+            specs: e2e/sharing.spec.ts e2e/realtime.spec.ts
+          - shard: links-teams
+            smoke: false
+            specs: e2e/links.spec.ts e2e/teams.spec.ts
+          - shard: mcp-docs
+            smoke: false
+            specs: e2e/mcp.spec.ts e2e/docs.spec.ts
     steps:
       - uses: actions/checkout@v4
       - uses: jdx/mise-action@v2
@@ -74,24 +90,91 @@ jobs:
       - name: Start the full stack (infra + web container)
         run: mise run up:all
       - name: OIDC smoke test (Keycloak dev realm)
+        if: matrix.smoke
         run: mise run smoke:oidc
       - name: Root smoke test
+        if: matrix.smoke
         run: mise run smoke:root
-      - name: Browser e2e (Playwright)
+      - name: Browser e2e (${{ matrix.shard }})
         run: |
           pnpm --filter @sabbora/web exec playwright install --with-deps chromium
-          cd apps/web && pnpm exec playwright test
+          cd apps/web && pnpm exec playwright test ${{ matrix.specs }}
       - name: Upload Playwright results
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-results
+          name: playwright-results-${{ matrix.shard }}
           path: apps/web/e2e/.results
-          include-hidden-files: true # .results starts with a dot
+          include-hidden-files: true
       - name: Data stores are not published outside localhost
+        if: matrix.smoke
         run: |
           docker compose ps --format '{{.Name}} {{.Ports}}' | tee ports.txt
           if grep -E '0\.0\.0\.0:(5432|6379|8080|9000)' ports.txt; then echo "data store exposed"; exit 1; fi
       - name: Logs on failure
         if: failure()
         run: docker compose --profile dev --profile idp --profile app logs --tail=200
+
+  perf:
+    name: Perf · Flamegraph · Observability
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    needs: check
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jdx/mise-action@v2
+      - run: pnpm install --frozen-lockfile
+      - name: Generate .env
+        run: bash scripts/init-env.sh
+      - name: Start the full stack (infra + web container)
+        run: mise run up:all
+      - name: Run browser & API perf benchmark (4x CPU + CDP trace)
+        env:
+          PW_PERF: "1"
+          PERF_OUT_DIR: ${{ github.workspace }}/apps/web/perf-out
+        run: |
+          pnpm --filter @sabbora/web exec playwright install --with-deps chromium
+          cd apps/web && pnpm exec playwright test e2e/perf.spec.ts
+      - name: Run V8 CPU profiler & generate SVG flamegraph + report
+        env:
+          PERF_OUT_DIR: ${{ github.workspace }}/apps/web/perf-out
+          GITHUB_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: node apps/web/scripts/perf/bench.ts
+      - name: Upload flamegraph & trace artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: perf-artifacts
+          path: apps/web/perf-out
+      - name: Post sticky performance report comment on PR
+        if: github.event_name == 'pull_request'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('node:fs');
+            const body = fs.readFileSync('apps/web/perf-out/pr-comment.md', 'utf8');
+            const marker = '<!-- sabbora-perf-report -->';
+            const { data: comments } = await github.rest.issues.listComments({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              per_page: 100,
+            });
+            const existing = comments.find((c) => c.body && c.body.includes(marker));
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                comment_id: existing.id,
+                body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: context.issue.number,
+                body,
+              });
+            }
