@@ -480,3 +480,27 @@ body[data-presenting="true"] .excalidraw .main-menu-trigger {
   font-weight: 600;
   margin: 1.5rem 0 0.5rem;
 }
+
+/* Book Mode Arabic RTL PDF print styles (Phase 2) */
+@media print {
+  .no-print {
+    display: none;
+  }
+  body,
+  html {
+    background: #ffffff;
+    color: #000000;
+  }
+  .sab-book-chapter {
+    break-before: page;
+    page-break-before: always;
+  }
+  .sab-doc-prose pre,
+  .sab-doc-prose blockquote,
+  .sab-doc-prose table,
+  .sab-doc-prose .md-alert,
+  .sab-doc-prose img {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+}

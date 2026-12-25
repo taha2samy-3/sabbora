@@ -6,6 +6,7 @@ import { cx } from "./ui.tsx";
 const LINKS = [
   { href: "/", label: "My boards", active: (p: string) => p === "/" || p.startsWith("/spaces") },
   { href: "/shared", label: "Shared with me", active: (p: string) => p.startsWith("/shared") },
+  { href: "/graph", label: "Graph", active: (p: string) => p.startsWith("/graph") },
   { href: "/groups", label: "Groups", active: (p: string) => p.startsWith("/groups") },
 ];
 

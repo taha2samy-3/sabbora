@@ -7,6 +7,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { goToElement } from "./board-links.ts";
+import { LocalGraphWidget } from "./local-graph.tsx";
 
 type Backlink = {
   from_board_id: string;
@@ -178,6 +179,7 @@ export function BacklinksPanel({ api, sceneId, open }: Props) {
           )}
         </div>
       )}
+      <LocalGraphWidget sceneId={sceneId} />
     </section>,
     slot,
   );

@@ -1,7 +1,7 @@
 // JIT provisioning on OIDC login (spec 04 §3.1): identity → user → personal space.
 import { type Db, type DbLike, schema } from "@sabbora/db";
 import { newId } from "@sabbora/shared";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { audit } from "./audit.ts";
 import { instanceRoleFor, isAllowed, type ProfileFromClaims } from "./claims.ts";
 import { afterGroupSync, syncIdpGroups } from "./groups.ts";
@@ -31,6 +31,11 @@ export async function provisionUser(db: Db, input: Input) {
   const role = instanceRoleFor(profile.groups, input.adminGroups);
 
   const result = await db.transaction(async (tx) => {
+    // Serialize concurrent first-time logins for the same (issuer, subject) so parallel
+    // requests (e.g. multiple tabs or E2E workers) never race on identities_issuer_subject_uq.
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtext(${issuer}), hashtext(${profile.subject}))`,
+    );
     const existing = await tx
       .select({ identity: schema.identities, user: schema.users })
       .from(schema.identities)
@@ -119,20 +124,36 @@ export async function provisionUser(db: Db, input: Input) {
 }
 
 export async function ensurePersonalSpace(db: DbLike, userId: string): Promise<string> {
-  const [space] = await db
-    .select({ id: schema.spaces.id })
-    .from(schema.spaces)
-    .where(and(eq(schema.spaces.ownerUserId, userId), eq(schema.spaces.type, "personal")))
-    .limit(1);
-  if (space) return space.id;
+  const selectExisting = async () =>
+    (
+      await db
+        .select({ id: schema.spaces.id })
+        .from(schema.spaces)
+        .where(and(eq(schema.spaces.ownerUserId, userId), eq(schema.spaces.type, "personal")))
+        .limit(1)
+    )[0];
+
+  const existing = await selectExisting();
+  if (existing) return existing.id;
 
   const id = newId("space");
-  await db
+  const inserted = await db
     .insert(schema.spaces)
-    .values({ id, type: "personal", name: "Personal", ownerUserId: userId });
+    .values({ id, type: "personal", name: "Personal", ownerUserId: userId })
+    .onConflictDoNothing({
+      target: schema.spaces.ownerUserId,
+      where: sql`${schema.spaces.type} = 'personal'`,
+    })
+    .returning({ id: schema.spaces.id });
+  if (!inserted[0]) {
+    const concurrent = await selectExisting();
+    if (concurrent) return concurrent.id;
+    throw new Error("personal space vanished during provisioning");
+  }
   await db
     .insert(schema.spaceMembers)
-    .values({ spaceId: id, principalType: "user", principalId: userId, role: "owner" });
+    .values({ spaceId: id, principalType: "user", principalId: userId, role: "owner" })
+    .onConflictDoNothing();
   await audit(db, {
     actorType: "system",
     action: "space.created",

@@ -44,6 +44,7 @@ import {
   renameFolder,
 } from "../actions.ts";
 import { Draggable, DropTarget } from "../drag-drop.tsx";
+import { BasesViewBody, BasesViewSwitcher, type ViewMode } from "./bases-views.tsx";
 import { FolderSettingsButton } from "./folder-settings.tsx";
 import { TrashView } from "./trash-view.tsx";
 
@@ -93,6 +94,12 @@ export default async function SpacePage({ params, searchParams }: Props) {
   const trash = isTrash
     ? await listTrashOp(db, { user, scope: "read" }, spaceId)
     : { boards: [], folders: [] };
+  const validViews = new Set<ViewMode>(["grid", "book", "table", "cards", "kanban"]);
+  const activeView: ViewMode = isTrash
+    ? "grid"
+    : view && validViews.has(view as ViewMode)
+      ? (view as ViewMode)
+      : (folder?.viewMode ?? "grid");
 
   // breadcrumbs: walk up the parent chain
   const crumbs: { id: string; name: string }[] = [];
@@ -123,6 +130,7 @@ export default async function SpacePage({ params, searchParams }: Props) {
         id: schema.scenes.id,
         kind: schema.scenes.kind,
         title: schema.scenes.title,
+        sortOrder: schema.scenes.sortOrder,
         properties: schema.scenes.properties,
         updatedAt: schema.scenes.updatedAt,
         thumbnailKey: schema.scenes.thumbnailKey,
@@ -140,7 +148,7 @@ export default async function SpacePage({ params, searchParams }: Props) {
               : isNull(schema.scenes.collectionId),
         ),
       )
-      .orderBy(desc(schema.scenes.updatedAt))
+      .orderBy(asc(schema.scenes.sortOrder), desc(schema.scenes.updatedAt))
       .limit(500),
   ]);
 
@@ -408,6 +416,35 @@ export default async function SpacePage({ params, searchParams }: Props) {
             )}
 
             {boards.length > 0 && (
+              <div className="flex items-center justify-between gap-3">
+                <BasesViewSwitcher
+                  spaceId={spaceId}
+                  folderId={folder?.id ?? null}
+                  current={activeView}
+                  editable={editable}
+                />
+              </div>
+            )}
+
+            {boards.length > 0 && activeView !== "grid" && (
+              <BasesViewBody
+                mode={activeView}
+                folderId={folder?.id ?? null}
+                editable={editable}
+                items={boards.map((b) => ({
+                  id: b.id,
+                  kind: b.kind === "doc" ? "doc" : "board",
+                  title: b.title,
+                  sortOrder: b.sortOrder,
+                  properties: b.properties ?? {},
+                  updatedAt: b.updatedAt.toISOString(),
+                  thumbnailKey: b.thumbnailKey,
+                  version: b.version,
+                }))}
+              />
+            )}
+
+            {boards.length > 0 && activeView === "grid" && (
               <section className="flex flex-col gap-3" aria-label="Boards">
                 {(folders.length > 0 || search) && (
                   <h2 className="text-xs font-semibold tracking-wide text-stone-500 uppercase">
