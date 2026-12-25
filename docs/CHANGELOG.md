@@ -93,7 +93,7 @@ Status: ✅ Done & verified · 🟨 Partially done · ⏳ In progress · ⬜ Not
 | `ccb68e5` (PR #13) | **Phase 5:** `0012_pdfs_and_embeddings.sql`, PDF++ (`/pdfs`, `/pdf/[id]`, `%PDF-` validation), Smart Connections (`double precision[]` no-`pgvector` fallback + MCP #70 `find_related`), Web Clipper (`POST /api/clip`), SM-2 `#review`. | [ADR 0049](decisions/0049-phase5-pdf-rag-clipper-review.md) |
 | `220e115` (PR #14) | **Phase 6:** `0013_git_and_enterprise.sql`, Living Git Sync HMAC webhook & managed blocks, OAuth 2.1 discovery (RFC 9728/8414), Shared Space Libraries, Admin Audit Log UI + SIEM NDJSON/webhook, OIDC Back-Channel Logout 1.0, SCIM 2.0, zero-dep SMTP Mailpit notifier, P0.10 `/auth/callback` rate limit. | [ADR 0050](decisions/0050-phase6-git-enterprise-security-hardening.md) |
 | `2571bce` (PR #15) | **UI Polish:** `/graph` deduplicated SVG edge keys & separated orphan grid (`filterGraph + layoutGraph` `0.2 / 0.5 ms`), 5-column Kanban, Workshop `05:00` default, single-row `/pdfs` form. | |
-| (PR #16) | **Dashboard UX & Speed Redesign:** Unified `[ + New board \| ▾ ]` split-button with spinner/double-click guard, fast `POST /api/scenes` & non-blocking `audit()`, 6 `loading.tsx` skeletons, single-query breadcrumbs, miniature Doc preview cards, `<SharedWithBadge />` hover tooltips, inline `<CardMetaEditor />` + `?tag=` filter pills. | |
+| (PR #16) | **Dashboard UX & Speed Redesign:** Unified `[ + New board \| ▾ ]` split-button with spinner/double-click guard, fast `POST /api/scenes` & non-blocking `audit()`, HTTP-safe `RouteProgress` bar (preserves real 404/307), single-query breadcrumbs, miniature Doc preview cards, `<SharedWithBadge />` hover tooltips, inline `<CardMetaEditor />` + `?tag=` filter pills. | |
 
 ## Bugs
 
