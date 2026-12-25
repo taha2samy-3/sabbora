@@ -5,6 +5,11 @@ import { listApiTokens } from "../../lib/api-tokens.ts";
 import { getDb } from "../../lib/db.ts";
 import { getEnv } from "../../lib/env.ts";
 import { requireUser } from "../../lib/session.ts";
+import {
+  listBoardsWithLocation,
+  listFoldersForActor,
+  listSpacesForUser,
+} from "../../lib/workspace-ops.ts";
 import { AppHeader } from "../app-header.tsx";
 import { Avatar, Badge, button, Card, Page, PageHeader } from "../ui.tsx";
 import { revokeToken } from "./actions.ts";
@@ -19,10 +24,31 @@ export default async function AccountPage() {
     .from(schema.identities)
     .where(eq(schema.identities.userId, user.id))
     .limit(1);
-  const tokens = await listApiTokens(getDb(), user.id);
+  const db = getDb();
+  const [tokens, spaces, boards] = await Promise.all([
+    listApiTokens(db, user.id),
+    listSpacesForUser(db, user),
+    listBoardsWithLocation(db, { user, scope: "read" }, { limit: 100 }),
+  ]);
+  const folderLists = await Promise.all(
+    spaces.map(async (s) => {
+      const label = s.type === "personal" ? "Personal space" : s.name;
+      const rows = await listFoldersForActor(
+        db,
+        { user, scope: "read" },
+        { spaceId: s.id, recursive: true },
+      ).catch(() => []);
+      return rows.map((f) => ({ id: f.id, label: f.path || f.name, detail: label }));
+    }),
+  );
+  const folders = folderLists.flat();
   const env = getEnv();
   const mcpUrl = `${env.APP_URL}/api/mcp`;
   const expired = (d: Date | null) => d !== null && d.getTime() < Date.now();
+  const scopeCount = (t: (typeof tokens)[number]) =>
+    (t.allowedSpaceIds?.length ?? 0) +
+    (t.allowedCollectionIds?.length ?? 0) +
+    (t.allowedSceneIds?.length ?? 0);
   return (
     <>
       <AppHeader user={user} />
@@ -65,7 +91,20 @@ export default async function AccountPage() {
             </div>
           </div>
           <div className="mt-5">
-            <NewToken maxDays={env.API_TOKEN_MAX_DAYS} mcpUrl={mcpUrl} />
+            <NewToken
+              maxDays={env.API_TOKEN_MAX_DAYS}
+              mcpUrl={mcpUrl}
+              spaces={spaces.map((s) => ({
+                id: s.id,
+                label: s.type === "personal" ? "Personal space" : s.name,
+              }))}
+              folders={folders}
+              boards={boards.map((b) => ({
+                id: b.id,
+                label: b.title,
+                detail: b.space,
+              }))}
+            />
           </div>
           <ul
             className="mt-5 divide-y divide-stone-100 border-t border-stone-100 text-sm"
@@ -83,6 +122,7 @@ export default async function AccountPage() {
                     <Badge tone={t.scope === "read" ? "neutral" : "brand"}>
                       {t.scope === "read" ? "Read only" : "Read and write"}
                     </Badge>
+                    {scopeCount(t) > 0 && <Badge tone="amber">Scoped ({scopeCount(t)})</Badge>}
                     {expired(t.expiresAt) && <Badge tone="amber">Expired</Badge>}
                   </div>
                   <div className="mt-0.5 text-xs text-stone-500">

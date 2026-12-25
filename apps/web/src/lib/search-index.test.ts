@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { extractBoardLinks, extractSearchDocs } from "./search-index.ts";
+import { extractBoardLinks, extractSearchDocs, paginateAccessible } from "./search-index.ts";
 import { isWithinTokenScope, splitFolderPath } from "./workspace-path.ts";
 
 describe("workspace & search helpers", () => {
@@ -52,5 +52,44 @@ describe("workspace & search helpers", () => {
     expect(links).toHaveLength(3);
     expect(links.some((l) => l.toElementId === "box1" && l.kind === "element")).toBe(true);
     expect(links.some((l) => l.kind === "note")).toBe(true);
+  });
+
+  it("paginates past >200 inaccessible hits to find accessible matches (ADR 0040)", async () => {
+    const corpus = Array.from({ length: 450 }, (_, i) => ({
+      id: i,
+      ok: i === 250 || i === 410,
+    }));
+    const calls: (number | null)[] = [];
+    const { items, truncated } = await paginateAccessible({
+      pageSize: 200,
+      maxScanned: 1_000,
+      limit: 2,
+      fetchPage: async (cursor: number | null, pageSize) => {
+        calls.push(cursor);
+        const start = cursor === null ? 0 : cursor + 1;
+        return corpus.slice(start, start + pageSize);
+      },
+      cursorOf: (r) => r.id,
+      filterAccessible: async (rows) => rows.filter((r) => r.ok),
+    });
+    expect(items.map((r) => r.id)).toEqual([250, 410]);
+    expect(calls).toEqual([null, 199, 399]);
+    expect(truncated).toBe(false);
+  });
+
+  it("reports truncated when maxScanned is reached before filling limit", async () => {
+    const { items, truncated } = await paginateAccessible({
+      pageSize: 50,
+      maxScanned: 100,
+      limit: 5,
+      fetchPage: async (cursor: number | null, pageSize) => {
+        const start = cursor === null ? 0 : cursor + 1;
+        return Array.from({ length: pageSize }, (_, i) => start + i);
+      },
+      cursorOf: (r) => r,
+      filterAccessible: async () => [],
+    });
+    expect(items).toEqual([]);
+    expect(truncated).toBe(true);
   });
 });

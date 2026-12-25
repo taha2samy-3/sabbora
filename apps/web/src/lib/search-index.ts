@@ -3,7 +3,7 @@
 import { type DbLike, schema } from "@sabbora/db";
 import { batchSceneAccess } from "@sabbora/db/access";
 import { newId } from "@sabbora/shared";
-import { and, asc, desc, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import { parseBoardLink } from "./board-links.ts";
 import { getEnv } from "./env.ts";
 
@@ -176,53 +176,208 @@ export async function reindexScene(db: DbLike, sceneId: string): Promise<void> {
   });
 }
 
-/** Search across board titles, text elements, Markdown blocks, and notes (Arabic + English). */
+export type SearchHitKind = "title" | "text" | "markdown" | "note" | "comment";
+
+export type SearchHit = {
+  board_id: string;
+  board_title: string;
+  element_id: string | null;
+  kind: SearchHitKind;
+  snippet: string;
+  url: string;
+};
+
+export type SearchOptions = {
+  kinds?: SearchHitKind[];
+  spaceId?: string;
+};
+
+export const SEARCH_PAGE = 200;
+export const SEARCH_MAX_SCANNED = 5_000;
+
+/**
+ * Walks keyset-paged DB rows and keeps only those the caller can access until `limit` hits are
+ * collected, `maxScanned` rows are checked, or the source is exhausted. Prevents >200 inaccessible
+ * rows from hiding valid results (ADR 0040 known limit).
+ */
+export async function paginateAccessible<Row, Cursor>(opts: {
+  pageSize?: number;
+  maxScanned?: number;
+  limit: number;
+  fetchPage: (cursor: Cursor | null, pageSize: number) => Promise<Row[]>;
+  cursorOf: (row: Row) => Cursor;
+  filterAccessible: (rows: Row[]) => Promise<Row[]>;
+}): Promise<{ items: Row[]; truncated: boolean }> {
+  const pageSize = opts.pageSize ?? SEARCH_PAGE;
+  const maxScanned = opts.maxScanned ?? SEARCH_MAX_SCANNED;
+  const items: Row[] = [];
+  let cursor: Cursor | null = null;
+  let scanned = 0;
+  let exhausted = false;
+
+  while (items.length < opts.limit && scanned < maxScanned) {
+    const page = await opts.fetchPage(cursor, pageSize);
+    if (!page.length) {
+      exhausted = true;
+      break;
+    }
+    scanned += page.length;
+    const last = page.at(-1);
+    if (last !== undefined) cursor = opts.cursorOf(last);
+    const ok = await opts.filterAccessible(page);
+    for (const row of ok.slice(0, opts.limit - items.length)) items.push(row);
+    if (page.length < pageSize) {
+      exhausted = true;
+      break;
+    }
+  }
+  return { items, truncated: !exhausted && items.length < opts.limit };
+}
+
+/** Search across board titles, text, Markdown, notes, and comments with full access pagination. */
+export async function searchContentPageForUser(
+  db: DbLike,
+  user: { id: string; instanceRole: string },
+  query: string,
+  limit = 30,
+  allow?: SceneFilter,
+  opts?: SearchOptions,
+): Promise<{ results: SearchHit[]; truncated: boolean }> {
+  const q = query.trim();
+  if (!q) return { results: [], truncated: false };
+  const like = `%${q.replace(/[\\%_]/g, "\\$&")}%`;
+  const kinds = opts?.kinds?.length ? opts.kinds : null;
+  const docKinds = kinds
+    ? kinds.filter((k): k is SearchDoc["sourceKind"] => k !== "comment")
+    : null;
+  const wantDocs = !docKinds || docKinds.length > 0;
+  const wantComments = !kinds || kinds.includes("comment");
+  const maxLinkRole = getEnv().MAX_LINK_ROLE;
+
+  const filterRows = async <T extends { sceneId: string }>(rows: T[]) => {
+    const access = await batchSceneAccess(
+      db,
+      user,
+      rows.map((r) => r.sceneId),
+      maxLinkRole,
+    );
+    const scoped = allow ? await allow([...access.keys()]) : null;
+    return rows.filter((r) => access.has(r.sceneId) && (!scoped || scoped.has(r.sceneId)));
+  };
+
+  let truncated = false;
+  const results: SearchHit[] = [];
+
+  if (wantDocs) {
+    const docPage = await paginateAccessible({
+      limit,
+      fetchPage: (cursor: { sceneId: string; itemKey: string } | null, pageSize) =>
+        db
+          .select({
+            sceneId: schema.sceneSearchIndex.sceneId,
+            itemKey: schema.sceneSearchIndex.itemKey,
+            sceneTitle: schema.scenes.title,
+            elementId: schema.sceneSearchIndex.elementId,
+            sourceKind: schema.sceneSearchIndex.sourceKind,
+            content: schema.sceneSearchIndex.content,
+          })
+          .from(schema.sceneSearchIndex)
+          .innerJoin(schema.scenes, eq(schema.scenes.id, schema.sceneSearchIndex.sceneId))
+          .where(
+            and(
+              isNull(schema.scenes.deletedAt),
+              opts?.spaceId ? eq(schema.scenes.spaceId, opts.spaceId) : undefined,
+              docKinds ? inArray(schema.sceneSearchIndex.sourceKind, docKinds) : undefined,
+              sql`(to_tsvector('simple', ${schema.sceneSearchIndex.content}) @@ plainto_tsquery('simple', ${q}) OR ${schema.sceneSearchIndex.content} ILIKE ${like})`,
+              cursor
+                ? or(
+                    gt(schema.sceneSearchIndex.sceneId, cursor.sceneId),
+                    and(
+                      eq(schema.sceneSearchIndex.sceneId, cursor.sceneId),
+                      gt(schema.sceneSearchIndex.itemKey, cursor.itemKey),
+                    ),
+                  )
+                : undefined,
+            ),
+          )
+          .orderBy(asc(schema.sceneSearchIndex.sceneId), asc(schema.sceneSearchIndex.itemKey))
+          .limit(pageSize),
+      cursorOf: (r) => ({ sceneId: r.sceneId, itemKey: r.itemKey }),
+      filterAccessible: filterRows,
+    });
+    truncated = truncated || docPage.truncated;
+    for (const r of docPage.items) {
+      results.push({
+        board_id: r.sceneId,
+        board_title: r.sceneTitle,
+        element_id: r.elementId,
+        kind: r.sourceKind,
+        snippet: r.content.slice(0, 240),
+        url: r.elementId ? `/s/${r.sceneId}?el=${r.elementId}` : `/s/${r.sceneId}`,
+      });
+    }
+  }
+
+  if (wantComments && results.length < limit) {
+    const remaining = limit - results.length;
+    const commentPage = await paginateAccessible({
+      limit: remaining,
+      fetchPage: (cursor: string | null, pageSize) =>
+        db
+          .select({
+            id: schema.comments.id,
+            sceneId: schema.commentThreads.sceneId,
+            sceneTitle: schema.scenes.title,
+            elementId: schema.commentThreads.elementId,
+            threadId: schema.commentThreads.id,
+            body: schema.comments.body,
+          })
+          .from(schema.comments)
+          .innerJoin(schema.commentThreads, eq(schema.commentThreads.id, schema.comments.threadId))
+          .innerJoin(schema.scenes, eq(schema.scenes.id, schema.commentThreads.sceneId))
+          .where(
+            and(
+              isNull(schema.scenes.deletedAt),
+              opts?.spaceId ? eq(schema.scenes.spaceId, opts.spaceId) : undefined,
+              sql`(to_tsvector('simple', ${schema.comments.body}) @@ plainto_tsquery('simple', ${q}) OR ${schema.comments.body} ILIKE ${like})`,
+              cursor ? gt(schema.comments.id, cursor) : undefined,
+            ),
+          )
+          .orderBy(asc(schema.comments.id))
+          .limit(pageSize),
+      cursorOf: (r) => r.id,
+      filterAccessible: filterRows,
+    });
+    truncated = truncated || commentPage.truncated;
+    for (const r of commentPage.items) {
+      const qs = new URLSearchParams();
+      if (r.elementId) qs.set("el", r.elementId);
+      qs.set("thread", r.threadId);
+      results.push({
+        board_id: r.sceneId,
+        board_title: r.sceneTitle,
+        element_id: r.elementId,
+        kind: "comment",
+        snippet: r.body.slice(0, 240),
+        url: `/s/${r.sceneId}?${qs.toString()}`,
+      });
+    }
+  }
+
+  return { results, truncated };
+}
+
+/** Search across board titles, text elements, Markdown blocks, notes, and comments (Arabic + English). */
 export async function searchContentForUser(
   db: DbLike,
   user: { id: string; instanceRole: string },
   query: string,
   limit = 30,
   allow?: SceneFilter,
-) {
-  const q = query.trim();
-  if (!q) return [];
-  const like = `%${q.replace(/[\\%_]/g, "\\$&")}%`;
-  const rows = await db
-    .select({
-      sceneId: schema.sceneSearchIndex.sceneId,
-      sceneTitle: schema.scenes.title,
-      elementId: schema.sceneSearchIndex.elementId,
-      sourceKind: schema.sceneSearchIndex.sourceKind,
-      content: schema.sceneSearchIndex.content,
-    })
-    .from(schema.sceneSearchIndex)
-    .innerJoin(schema.scenes, eq(schema.scenes.id, schema.sceneSearchIndex.sceneId))
-    .where(
-      and(
-        isNull(schema.scenes.deletedAt),
-        sql`(to_tsvector('simple', ${schema.sceneSearchIndex.content}) @@ plainto_tsquery('simple', ${q}) OR ${schema.sceneSearchIndex.content} ILIKE ${like})`,
-      ),
-    )
-    .limit(Math.min(limit * 4, 200));
-
-  const access = await batchSceneAccess(
-    db,
-    user,
-    rows.map((r) => r.sceneId),
-    getEnv().MAX_LINK_ROLE,
-  );
-  const scoped = allow ? await allow([...access.keys()]) : null;
-  return rows
-    .filter((r) => access.has(r.sceneId) && (!scoped || scoped.has(r.sceneId)))
-    .slice(0, limit)
-    .map((r) => ({
-      board_id: r.sceneId,
-      board_title: r.sceneTitle,
-      element_id: r.elementId,
-      kind: r.sourceKind,
-      snippet: r.content.slice(0, 240),
-      url: r.elementId ? `/s/${r.sceneId}?el=${r.elementId}` : `/s/${r.sceneId}`,
-    }));
+  opts?: SearchOptions,
+): Promise<SearchHit[]> {
+  const { results } = await searchContentPageForUser(db, user, query, limit, allow, opts);
+  return results;
 }
 
 /** Backlinks pointing to `sceneId` (only from boards the user can view). */
@@ -259,6 +414,43 @@ export async function getBacklinksForUser(
       to_element_id: r.toElementId,
       kind: r.kind,
       url: r.fromElementId ? `/s/${r.fromSceneId}?el=${r.fromElementId}` : `/s/${r.fromSceneId}`,
+    }));
+}
+
+/** Outgoing links from `sceneId` to other boards (only targets the user can view). */
+export async function getOutgoingLinksForUser(
+  db: DbLike,
+  user: { id: string; instanceRole: string },
+  sceneId: string,
+  allow?: SceneFilter,
+) {
+  const rows = await db
+    .select({
+      toSceneId: schema.sceneLinks.toSceneId,
+      toTitle: schema.scenes.title,
+      fromElementId: schema.sceneLinks.fromElementId,
+      toElementId: schema.sceneLinks.toElementId,
+      kind: schema.sceneLinks.kind,
+    })
+    .from(schema.sceneLinks)
+    .innerJoin(schema.scenes, eq(schema.scenes.id, schema.sceneLinks.toSceneId))
+    .where(and(eq(schema.sceneLinks.fromSceneId, sceneId), isNull(schema.scenes.deletedAt)));
+  const access = await batchSceneAccess(
+    db,
+    user,
+    rows.map((r) => r.toSceneId),
+    getEnv().MAX_LINK_ROLE,
+  );
+  const scoped = allow ? await allow([...access.keys()]) : null;
+  return rows
+    .filter((r) => access.has(r.toSceneId) && (!scoped || scoped.has(r.toSceneId)))
+    .map((r) => ({
+      to_board_id: r.toSceneId,
+      to_board_title: r.toTitle,
+      from_element_id: r.fromElementId,
+      to_element_id: r.toElementId,
+      kind: r.kind,
+      url: r.toElementId ? `/s/${r.toSceneId}?el=${r.toElementId}` : `/s/${r.toSceneId}`,
     }));
 }
 

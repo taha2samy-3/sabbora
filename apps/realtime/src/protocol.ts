@@ -45,6 +45,39 @@ export function pointerOf(payload: unknown): Pointer | null {
   };
 }
 
+export type Viewport = {
+  scrollX: number;
+  scrollY: number;
+  zoom: number;
+  width?: number;
+  height?: number;
+};
+
+/** Validates ephemeral "Follow me" viewport coordinates (sent via volatile Socket.IO). */
+export function viewportOf(payload: unknown): Viewport | null {
+  if (!isObj(payload)) return null;
+  const { scrollX, scrollY, zoom, width, height } = payload;
+  if (
+    typeof scrollX !== "number" ||
+    typeof scrollY !== "number" ||
+    typeof zoom !== "number" ||
+    !Number.isFinite(scrollX) ||
+    !Number.isFinite(scrollY) ||
+    !Number.isFinite(zoom) ||
+    zoom < 0.05 ||
+    zoom > 30
+  )
+    return null;
+  const out: Viewport = { scrollX, scrollY, zoom };
+  if (typeof width === "number" && Number.isFinite(width) && width > 0 && width <= 16_000) {
+    out.width = width;
+  }
+  if (typeof height === "number" && Number.isFinite(height) && height > 0 && height <= 16_000) {
+    out.height = height;
+  }
+  return out;
+}
+
 /** The element someone is editing (soft lock, P2.2), or null when they stop. undefined = invalid. */
 export function lockOf(payload: unknown): string | null | undefined {
   if (!isObj(payload)) return undefined;

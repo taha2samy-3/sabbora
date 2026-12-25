@@ -10,11 +10,22 @@ export type NewTokenState = { token?: string; error?: string };
 export async function createToken(_prev: NewTokenState, form: FormData): Promise<NewTokenState> {
   const { user } = await requireUser("/account");
   const scope: TokenScope = form.get("scope") === "read" ? "read" : "write";
+  const ids = (key: string) =>
+    form
+      .getAll(key)
+      .map((v) => String(v).trim())
+      .filter(Boolean);
+  const allowedSpaceIds = ids("allowedSpaceIds");
+  const allowedCollectionIds = ids("allowedCollectionIds");
+  const allowedSceneIds = ids("allowedSceneIds");
   try {
     const { token } = await createApiToken(getDb(), user.id, {
       name: String(form.get("name") ?? ""),
       scope,
       days: Number(form.get("days") ?? 30),
+      allowedSpaceIds: allowedSpaceIds.length ? allowedSpaceIds : null,
+      allowedCollectionIds: allowedCollectionIds.length ? allowedCollectionIds : null,
+      allowedSceneIds: allowedSceneIds.length ? allowedSceneIds : null,
     });
     revalidatePath("/account");
     return { token };

@@ -42,6 +42,7 @@ import {
   claimPendingRender,
   releasePendingRender,
 } from "../live.ts";
+import { resolveBlockDisplayAsset } from "./render-proxy.ts";
 
 type ExcalidrawModule = typeof import("@excalidraw/excalidraw");
 
@@ -188,15 +189,24 @@ export function MarkdownBlocks({
       const r = await renderMarkdown(source, options);
       if (renderSeq.current.get(target.id) !== seq) return null; // a newer render superseded this
       const fileId = (await svgFileId(r.svg)) as FileId;
-      if (!api.getFiles()[fileId])
+      if (!api.getFiles()[fileId]) {
+        const asset = await resolveBlockDisplayAsset(
+          fileId,
+          svgDataUrl(r.svg),
+          r.svg.length,
+          r.width,
+          r.height,
+        );
+        if (renderSeq.current.get(target.id) !== seq) return null; // superseded while rasterizing
         api.addFiles([
           {
             id: fileId,
-            mimeType: "image/svg+xml",
-            dataURL: svgDataUrl(r.svg),
+            mimeType: asset.mimeType,
+            dataURL: asset.dataURL,
             created: Date.now(),
           } as BinaryFileData,
         ]);
+      }
       const customData: MarkdownBlockData = {
         kind: "rich-block",
         v: 1,

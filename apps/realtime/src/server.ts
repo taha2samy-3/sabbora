@@ -18,6 +18,7 @@ import {
   MAX_MESSAGE_BYTES,
   pointerOf,
   socketIdOf,
+  viewportOf,
 } from "./protocol.ts";
 
 const env = (name: string, fallback?: string) => {
@@ -255,6 +256,26 @@ io.on("connection", (raw) => {
     const p = pointerOf(payload);
     if (p)
       s.volatile.to(r).emit("pointer", { ...p, sid: s.id, name: s.data.name, color: s.data.color });
+  });
+
+  // Follow me / Spotlight: ephemeral viewport frames sent over volatile channel (drop stale frames)
+  s.on("viewport", (payload: unknown) => {
+    const vp = viewportOf(payload);
+    if (vp)
+      s.volatile
+        .to(r)
+        .emit("viewport", { ...vp, sid: s.id, userId: s.data.userId, name: s.data.name });
+  });
+
+  s.on("spotlight", (payload: unknown) => {
+    if (!editor()) return;
+    const active = Boolean((payload as { active?: unknown } | null)?.active);
+    s.to(r).emit("spotlight", {
+      active,
+      sid: s.id,
+      userId: s.data.userId,
+      name: s.data.name,
+    });
   });
 
   s.on("lock", (payload: unknown) => {
