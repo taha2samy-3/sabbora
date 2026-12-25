@@ -2,7 +2,7 @@
 
 Last updated: 2026-12-25
 
-All PRs #1–#7 are merged on `main` (`v0.4.0`, commit `940ad57`), covering Phase 0, Phase 1, Phase 2 (collaboration, sharing, realtime, links, Teams), the 62-tool / 6-prompt MCP server, Helm chart, Excalidraw libraries + Iconify logos, single docked sidebar, comments, and presentation mode.
+All PRs #1–#10 are merged on `main` (commit `638abf1`), covering Phase 0, Phase 1, Phase 2 (collaboration, sharing, realtime, links, Teams), the **69-tool / 7-prompt MCP server**, Helm chart, Excalidraw libraries + Iconify logos, single docked sidebar, comments, presentation mode, Docs Foundation (`0009`), Bases views, Dual-Layer Graph, Book Mode, 4-shard parallel CI E2E, and the CI Flamegraph PR bot.
 
 Commit-by-commit details are in [CHANGELOG](CHANGELOG.md), individual tasks in [phases](phases/README.md), and the rationale for every decision in [decisions](decisions/README.md).
 
@@ -16,7 +16,10 @@ Commit-by-commit details are in [CHANGELOG](CHANGELOG.md), individual tasks in [
 | #5 `fix/review-pr3-pr4` | 17 review fixes | ✅ Merged |
 | #6 `fix/md-editor-blur` | Markdown editor closing at once in dev | ✅ Merged |
 | #7 `feat/mcp-libraries` | Libraries + logos over MCP, one sidebar, library search, sticky notes, comments, presentation | ✅ Merged (`v0.4.0`) |
-| #8 `feat/v1-phase-a-perf-followme` | Phase A UIs (Cmd+K search, backlinks, history, trash, scoped tokens, folder rules), bitmap proxy cache (BUG-9/10), Follow Me sync | ⏳ Open ([ADR 0044](decisions/0044-phase-a-ui-perf-followme.md)) |
+| #8 `feat/v1-phase-a-perf-followme` | Phase A UIs (Cmd+K search, backlinks, history, trash, scoped tokens, folder rules), bitmap proxy cache (BUG-9/10), Follow Me sync | ✅ Merged ([ADR 0044](decisions/0044-phase-a-ui-perf-followme.md)) |
+| #9 `feat/phase1-docs-foundation` | Docs Foundation (`/d/[id]`), `0009_docs_and_books.sql`, Properties, transclusions, Arabic search normalization | ✅ Merged ([ADR 0045](decisions/0045-docs-canvas-book-mode.md)) |
+| #10 `feat/phase2-3-docs-bases-graph-ci-perf` | Bases views, Dual-Layer Graph, Book Mode, 69 MCP tools / 7 prompts, 4-shard Compose E2E, Flamegraph PR bot, concurrent JIT auth fix | ✅ Merged ([ADR 0046](decisions/0046-perf-ci-flamegraph-sharding.md)) |
+| #11 `feat/phase4a-perf-split-templates-notifications` | `layoutGraph` typed-array optimization, Split View (`Doc \| Canvas`), Templates, Bookmarks/Workspaces, Foldable Headings, Mention Notifications (`0010`) | ⏳ In progress ([ADR 0047](decisions/0047-phase4a-perf-split-templates-notifications.md)) |
 
 Releases: v0.1.0, v0.2.0, v0.3.0, v0.4.0 (images and Helm chart on GHCR, created with `scripts/release.sh`).
 
@@ -90,10 +93,12 @@ Releases: v0.1.0, v0.2.0, v0.3.0, v0.4.0 (images and Helm chart on GHCR, created
 - [x] Whiteboard speed foundations: DPR-capped bitmap proxy cache (`BUG-9`), `2048 px / 4 MP` cap + decode verification (`BUG-10`), `ResizeObserver` overlay cache (PR-C1).
 - [ ] Test Teams on a real tenant. Requires HTTPS on `APP_URL` and a user with permission to upload a custom app.
 - [ ] Test the Helm chart on a local test cluster (kind or k3d), **not** on the machine's current kube context (`do-fra1-prod`).
-- [ ] Mention notifications (in-app, email, Teams), workshop tools (timer, voting, reactions), PDF/PPTX slide exports.
-- [ ] Remaining whiteboard improvements: offline IndexedDB queue, dual-pane Doc+Canvas, Layers panel, WCAG 2.1 AA outline, `.drawio` import/export, `/embed/[token]`.
-- [ ] OAuth 2.1 for MCP (RFC 9728 / 8414 / 8707) and Shared Space Libraries (`space_libraries`).
-- [ ] `apps/worker` (BullMQ server-side rendering, thumbnails, exports), Admin Audit Log UI + SIEM export, OIDC Back-Channel Logout 1.0, SCIM 2.0, P0.10 security review, tools image shrink, air-gapped bundle (P4.8).
+- [x] Docs Foundation (`0009`), Bases views (`Grid | Book | Table | Cards | Kanban`), Dual-Layer Graph (`/graph` + sidebar Local Graph + Unlinked Mentions), Book Mode (`/books/[id]` + `/print`), 69 MCP tools / 7 prompts (PR #9, PR #10).
+- [x] 4-shard parallel Compose E2E + CI Performance, Flamegraph & Observability PR comment bot (PR #10).
+- [x] Phase 4A (`0010`): `layoutGraph` typed-array optimization, empty-board zoom short-circuit, Doc+Canvas Split View, Templates (`ADR`/`RFC`/`Postmortem`/`Runbook`/`Chapter`), Bookmarks & Saved Split Workspaces, Foldable Headings, in-app Mention Notifications (PR #11).
+- [ ] Phase 4B: Workshop tools (timer, voting, reactions, `0011`), PDF/PPTX slide exports, offline IndexedDB queue, Layers panel, WCAG 2.1 AA outline, `.drawio` import/export, `/embed/[token]`.
+- [ ] Phase 5 (`0012`): PDF++ deep-link annotations, Smart Connections (`pgvector` RAG), Web Clipper (`POST /api/clip`), Spaced Repetition `#review`.
+- [ ] Phase 6 (`0013`): Living Git Sync webhook/PR bot, OAuth 2.1 for MCP (RFC 9728/8414/8707), Shared Space Libraries (`space_libraries`), `apps/worker` (BullMQ + headless Chromium Arabic RTL PDF/renders/thumbnails + SMTP email), Admin Audit Log UI + SIEM export, OIDC Back-Channel Logout 1.0, SCIM 2.0, P0.10 security review, tools image shrink, air-gapped bundle (P4.8).
 
 ### UI
 - [ ] Migrate older views with hand-written classes (`notes-panel`, `markdown-blocks`) to `ui.tsx` over time.

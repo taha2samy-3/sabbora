@@ -10,6 +10,7 @@ import { registerArabicFonts } from "@sabbora/rich-blocks/fonts";
 import type { Role } from "@sabbora/shared";
 import {
   ArrowLeft,
+  BookOpenText,
   ChevronRight,
   CloudCheck,
   Eye,
@@ -31,6 +32,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { boardLink, parseBoardLink } from "../../../lib/board-links.ts";
 import { useTheme } from "../../../lib/theme.ts";
+import { BookmarkButton } from "../../bookmark-button.tsx";
 import { CommandSearch } from "../../command-search.tsx";
 import { ShareButton } from "../../share/share-dialog.tsx";
 import { renameBoard } from "../../spaces/actions.ts";
@@ -46,6 +48,7 @@ import { Minimap } from "./minimap.tsx";
 import { NotesPanel } from "./notes/notes-panel.tsx";
 import { PresentationPanel } from "./presentation/presentation-panel.tsx";
 import { smoothZoom } from "./smooth-zoom.ts";
+import { SplitDocPane } from "./split-doc-pane.tsx";
 import { StickyNotes } from "./sticky-notes.tsx";
 
 // fonts are served by us, never from a CDN (ADR 0022); Arabic glyphs come from our font (ADR 0025)
@@ -73,6 +76,7 @@ type Status = "saved" | "unsaved" | "saving" | "error" | "conflict" | "readonly"
 
 type Props = {
   sceneId: string;
+  spaceId: string;
   title: string;
   version: number;
   elements: unknown[];
@@ -86,6 +90,8 @@ type Props = {
   userName: string;
   /** ?el= on the URL: the object to bring into view once the board is loaded (P2.6) */
   focusElementId?: string | null;
+  /** ?doc= on the URL: open Split View (Doc | Canvas) immediately (Phase 4A) */
+  initialDocId?: string | null;
 };
 
 const SAVE_DEBOUNCE_MS = 1200;
@@ -120,6 +126,8 @@ export function BoardEditor(props: Props) {
   const canEdit = role === "editor" || role === "owner";
   const canComment = canEdit || role === "commenter";
   const [removed, setRemoved] = useState<null | "access" | "signed-out">(null);
+  const [splitOpen, setSplitOpen] = useState(Boolean(props.initialDocId));
+  const [splitDocId, setSplitDocId] = useState<string | null>(props.initialDocId ?? null);
   const apiRef = useRef<ExcalidrawImperativeAPI | null>(null);
   const modRef = useRef<ExcalidrawModule | null>(null);
   const versionRef = useRef(props.version);
@@ -845,6 +853,22 @@ export function BoardEditor(props: Props) {
             else if (url !== `/s/${sceneId}`) router.push(url);
           }}
         />
+        <BookmarkButton kind="board" targetId={sceneId} label={title} spaceId={props.spaceId} />
+        <button
+          type="button"
+          data-testid="split-doc-toggle"
+          aria-pressed={splitOpen}
+          aria-label={splitOpen ? "Close side-by-side doc" : "Open doc beside canvas"}
+          title="Open a document beside this board (Split View)"
+          onClick={() => setSplitOpen((v) => !v)}
+          className={button(
+            "ghost",
+            "sm",
+            `h-8 w-8 p-0 ${splitOpen ? "bg-brand-soft text-brand-strong hover:bg-brand-soft" : ""}`,
+          )}
+        >
+          <BookOpenText className="h-4 w-4" aria-hidden />
+        </button>
         <button
           type="button"
           data-testid="sidebar-toggle"
@@ -877,206 +901,218 @@ export function BoardEditor(props: Props) {
           />
         )}
       </header>
-      <div ref={setStage} className="relative min-h-0 flex-1 bg-surface">
-        <Excalidraw
-          excalidrawAPI={(api) => void onApi(api)}
-          initialData={initialData}
-          onChange={onChange}
-          theme={dark ? "dark" : "light"}
-          viewModeEnabled={!canEdit || presenting}
-          isCollaborating={others.length > 0}
-          onPointerUpdate={live.onPointerUpdate}
-          generateLinkForSelection={linkForSelection}
-          onLinkOpen={onLinkOpen as never}
-          // shortcuts work even when focus sits on our own UI (minimap, notes, format bar)
-          handleKeyboardGlobally
-          autoFocus
-          name={title}
-          UIOptions={{ canvasActions: { toggleTheme: true } }}
-          onLibraryChange={library.onLibraryChange}
-          // "Browse libraries" comes back here with #addLibrary=<url>
-          libraryReturnUrl={
-            typeof window === "undefined" ? undefined : window.location.href.split("#")[0]
-          }
-        >
-          {/* one sidebar with Search, Library and Notes (plan 0001); our header button opens it */}
-          {mod && (
-            <mod.DefaultSidebar
-              docked={docked}
-              onDock={onDock}
-              onStateChange={(st) => {
-                const tab = st?.name === "default" ? (st.tab ?? "library") : null;
-                if (tab) lastTab.current = tab;
-                setSidebarTab(tab);
-              }}
-            >
-              <mod.DefaultSidebar.TabTriggers>
-                <mod.Sidebar.TabTrigger
-                  tab="comments"
-                  title="Comments (Alt+C)"
-                  data-testid="sidebar-tab-comments"
-                >
-                  <MessageCircle className="h-4 w-4" aria-hidden />
-                </mod.Sidebar.TabTrigger>
-                <mod.Sidebar.TabTrigger
-                  tab="notes"
-                  title="Notes (Alt+N)"
-                  data-testid="sidebar-tab-notes"
-                >
-                  <StickyNote className="h-4 w-4" aria-hidden />
-                </mod.Sidebar.TabTrigger>
-                <mod.Sidebar.TabTrigger
-                  tab="presentation"
-                  title="Presentation"
-                  data-testid="sidebar-tab-presentation"
-                >
-                  <MonitorPlay className="h-4 w-4" aria-hidden />
-                </mod.Sidebar.TabTrigger>
-                <mod.Sidebar.TabTrigger
-                  tab="history"
-                  title="Version history"
-                  data-testid="sidebar-tab-history"
-                >
-                  <History className="h-4 w-4" aria-hidden />
-                </mod.Sidebar.TabTrigger>
-              </mod.DefaultSidebar.TabTriggers>
-              <mod.Sidebar.Tab tab="notes" className="sab-notes-tab">
-                <div ref={setNotesHost} className="h-full min-h-0" />
-              </mod.Sidebar.Tab>
-              <mod.Sidebar.Tab tab="comments" className="sab-notes-tab">
-                <div ref={setCommentsHost} className="h-full min-h-0" />
-              </mod.Sidebar.Tab>
-              <mod.Sidebar.Tab tab="presentation" className="sab-notes-tab">
-                <div ref={setSlidesHost} className="h-full min-h-0" />
-              </mod.Sidebar.Tab>
-              <mod.Sidebar.Tab tab="history" className="sab-notes-tab">
-                <div ref={setHistoryHost} className="h-full min-h-0" />
-              </mod.Sidebar.Tab>
-            </mod.DefaultSidebar>
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        <div ref={setStage} className="relative min-h-0 flex-1 bg-surface">
+          <Excalidraw
+            excalidrawAPI={(api) => void onApi(api)}
+            initialData={initialData}
+            onChange={onChange}
+            theme={dark ? "dark" : "light"}
+            viewModeEnabled={!canEdit || presenting}
+            isCollaborating={others.length > 0}
+            onPointerUpdate={live.onPointerUpdate}
+            generateLinkForSelection={linkForSelection}
+            onLinkOpen={onLinkOpen as never}
+            // shortcuts work even when focus sits on our own UI (minimap, notes, format bar)
+            handleKeyboardGlobally
+            autoFocus
+            name={title}
+            UIOptions={{ canvasActions: { toggleTheme: true } }}
+            onLibraryChange={library.onLibraryChange}
+            // "Browse libraries" comes back here with #addLibrary=<url>
+            libraryReturnUrl={
+              typeof window === "undefined" ? undefined : window.location.href.split("#")[0]
+            }
+          >
+            {/* one sidebar with Search, Library and Notes (plan 0001); our header button opens it */}
+            {mod && (
+              <mod.DefaultSidebar
+                docked={docked}
+                onDock={onDock}
+                onStateChange={(st) => {
+                  const tab = st?.name === "default" ? (st.tab ?? "library") : null;
+                  if (tab) lastTab.current = tab;
+                  setSidebarTab(tab);
+                }}
+              >
+                <mod.DefaultSidebar.TabTriggers>
+                  <mod.Sidebar.TabTrigger
+                    tab="comments"
+                    title="Comments (Alt+C)"
+                    data-testid="sidebar-tab-comments"
+                  >
+                    <MessageCircle className="h-4 w-4" aria-hidden />
+                  </mod.Sidebar.TabTrigger>
+                  <mod.Sidebar.TabTrigger
+                    tab="notes"
+                    title="Notes (Alt+N)"
+                    data-testid="sidebar-tab-notes"
+                  >
+                    <StickyNote className="h-4 w-4" aria-hidden />
+                  </mod.Sidebar.TabTrigger>
+                  <mod.Sidebar.TabTrigger
+                    tab="presentation"
+                    title="Presentation"
+                    data-testid="sidebar-tab-presentation"
+                  >
+                    <MonitorPlay className="h-4 w-4" aria-hidden />
+                  </mod.Sidebar.TabTrigger>
+                  <mod.Sidebar.TabTrigger
+                    tab="history"
+                    title="Version history"
+                    data-testid="sidebar-tab-history"
+                  >
+                    <History className="h-4 w-4" aria-hidden />
+                  </mod.Sidebar.TabTrigger>
+                </mod.DefaultSidebar.TabTriggers>
+                <mod.Sidebar.Tab tab="notes" className="sab-notes-tab">
+                  <div ref={setNotesHost} className="h-full min-h-0" />
+                </mod.Sidebar.Tab>
+                <mod.Sidebar.Tab tab="comments" className="sab-notes-tab">
+                  <div ref={setCommentsHost} className="h-full min-h-0" />
+                </mod.Sidebar.Tab>
+                <mod.Sidebar.Tab tab="presentation" className="sab-notes-tab">
+                  <div ref={setSlidesHost} className="h-full min-h-0" />
+                </mod.Sidebar.Tab>
+                <mod.Sidebar.Tab tab="history" className="sab-notes-tab">
+                  <div ref={setHistoryHost} className="h-full min-h-0" />
+                </mod.Sidebar.Tab>
+              </mod.DefaultSidebar>
+            )}
+          </Excalidraw>
+          {editorApi && mod && (
+            <LibrarySearch
+              api={editorApi}
+              mod={mod}
+              items={library.items}
+              sources={library.sources}
+              open={sidebarTab === "library"}
+              canEdit={canEdit}
+            />
           )}
-        </Excalidraw>
-        {editorApi && mod && (
-          <LibrarySearch
-            api={editorApi}
-            mod={mod}
-            items={library.items}
-            sources={library.sources}
-            open={sidebarTab === "library"}
-            canEdit={canEdit}
-          />
-        )}
-        {editorApi && (
-          <BacklinksPanel api={editorApi} sceneId={sceneId} open={sidebarTab === "search"} />
-        )}
-        {editorApi && mod && canEdit && <ConnectionPoints api={editorApi} mod={mod} />}
-        {editorApi && mod && canEdit && (
-          <MarkdownBlocks api={editorApi} mod={mod} sceneId={sceneId} />
-        )}
-        {editorApi && mod && canEdit && <StickyNotes api={editorApi} mod={mod} />}
-        {editorApi && mod && <Minimap api={editorApi} mod={mod} />}
-        {editorApi && (
-          <NotesPanel
-            api={editorApi}
-            mod={mod}
-            sceneId={sceneId}
-            canEdit={canEdit}
-            canComment={canComment}
-            open={notesOpen}
-            onOpenChange={setNotesOpen}
-            host={notesHost}
-            onCount={setNoteCount}
-          />
-        )}
-        {editorApi && (
-          <CommentsPanel
-            api={editorApi}
-            sceneId={sceneId}
-            canComment={canComment}
-            canEdit={canEdit}
-            open={sidebarTab === "comments"}
-            onOpenChange={setCommentsOpen}
-            host={commentsHost}
-            onCount={setCommentCount}
-          />
-        )}
-        {editorApi && mod && (
-          <PresentationPanel
-            api={editorApi}
-            mod={mod}
-            canEdit={canEdit}
-            open={sidebarTab === "presentation"}
-            host={slidesHost}
-            stage={stage}
-            onPresentingChange={setPresenting}
-          />
-        )}
-        {editorApi && (
-          <HistoryPanel
-            sceneId={sceneId}
-            canEdit={canEdit}
-            open={sidebarTab === "history"}
-            host={historyHost}
-          />
-        )}
-        {live.following && (
-          <div
-            role="status"
-            data-testid="follow-banner"
-            className="pointer-events-auto absolute bottom-4 left-1/2 z-40 flex -translate-x-1/2 items-center gap-2 rounded-full border border-brand/30 bg-surface/95 px-3.5 py-1.5 text-xs font-medium text-stone-800 shadow-lg backdrop-blur"
-          >
-            <Radio className="h-3.5 w-3.5 animate-pulse text-brand" aria-hidden />
-            <span>Following {live.following.name}</span>
-            <button
-              type="button"
-              onClick={() => live.followUser(null)}
-              className="cursor-pointer rounded-full bg-stone-100 px-2 py-0.5 text-[11px] hover:bg-stone-200"
+          {editorApi && (
+            <BacklinksPanel api={editorApi} sceneId={sceneId} open={sidebarTab === "search"} />
+          )}
+          {editorApi && mod && canEdit && <ConnectionPoints api={editorApi} mod={mod} />}
+          {editorApi && mod && canEdit && (
+            <MarkdownBlocks api={editorApi} mod={mod} sceneId={sceneId} />
+          )}
+          {editorApi && mod && canEdit && <StickyNotes api={editorApi} mod={mod} />}
+          {editorApi && mod && <Minimap api={editorApi} mod={mod} />}
+          {editorApi && (
+            <NotesPanel
+              api={editorApi}
+              mod={mod}
+              sceneId={sceneId}
+              canEdit={canEdit}
+              canComment={canComment}
+              open={notesOpen}
+              onOpenChange={setNotesOpen}
+              host={notesHost}
+              onCount={setNoteCount}
+            />
+          )}
+          {editorApi && (
+            <CommentsPanel
+              api={editorApi}
+              sceneId={sceneId}
+              canComment={canComment}
+              canEdit={canEdit}
+              open={sidebarTab === "comments"}
+              onOpenChange={setCommentsOpen}
+              host={commentsHost}
+              onCount={setCommentCount}
+            />
+          )}
+          {editorApi && mod && (
+            <PresentationPanel
+              api={editorApi}
+              mod={mod}
+              canEdit={canEdit}
+              open={sidebarTab === "presentation"}
+              host={slidesHost}
+              stage={stage}
+              onPresentingChange={setPresenting}
+            />
+          )}
+          {editorApi && (
+            <HistoryPanel
+              sceneId={sceneId}
+              canEdit={canEdit}
+              open={sidebarTab === "history"}
+              host={historyHost}
+            />
+          )}
+          {live.following && (
+            <div
+              role="status"
+              data-testid="follow-banner"
+              className="pointer-events-auto absolute bottom-4 left-1/2 z-40 flex -translate-x-1/2 items-center gap-2 rounded-full border border-brand/30 bg-surface/95 px-3.5 py-1.5 text-xs font-medium text-stone-800 shadow-lg backdrop-blur"
             >
-              Stop
-            </button>
-          </div>
-        )}
-        {!live.following && live.stoppedFollowing && (
-          <div
-            role="status"
-            data-testid="follow-stopped-banner"
-            className="pointer-events-auto absolute bottom-4 left-1/2 z-40 flex -translate-x-1/2 items-center gap-2 rounded-full border border-stone-200 bg-surface/95 px-3.5 py-1.5 text-xs text-stone-700 shadow-lg backdrop-blur"
-          >
-            <span>Stopped following {live.stoppedFollowing.name}</span>
-            <button
-              type="button"
-              onClick={() => live.followUser(live.stoppedFollowing)}
-              className="cursor-pointer rounded-full bg-brand-soft px-2 py-0.5 text-[11px] font-medium text-brand-strong hover:opacity-90"
+              <Radio className="h-3.5 w-3.5 animate-pulse text-brand" aria-hidden />
+              <span>Following {live.following.name}</span>
+              <button
+                type="button"
+                onClick={() => live.followUser(null)}
+                className="cursor-pointer rounded-full bg-stone-100 px-2 py-0.5 text-[11px] hover:bg-stone-200"
+              >
+                Stop
+              </button>
+            </div>
+          )}
+          {!live.following && live.stoppedFollowing && (
+            <div
+              role="status"
+              data-testid="follow-stopped-banner"
+              className="pointer-events-auto absolute bottom-4 left-1/2 z-40 flex -translate-x-1/2 items-center gap-2 rounded-full border border-stone-200 bg-surface/95 px-3.5 py-1.5 text-xs text-stone-700 shadow-lg backdrop-blur"
             >
-              Resume
-            </button>
-            <button
-              type="button"
-              onClick={() => live.dismissStoppedFollow()}
-              aria-label="Dismiss"
-              className="cursor-pointer rounded-full p-0.5 text-stone-400 hover:bg-stone-100 hover:text-stone-700"
+              <span>Stopped following {live.stoppedFollowing.name}</span>
+              <button
+                type="button"
+                onClick={() => live.followUser(live.stoppedFollowing)}
+                className="cursor-pointer rounded-full bg-brand-soft px-2 py-0.5 text-[11px] font-medium text-brand-strong hover:opacity-90"
+              >
+                Resume
+              </button>
+              <button
+                type="button"
+                onClick={() => live.dismissStoppedFollow()}
+                aria-label="Dismiss"
+                className="cursor-pointer rounded-full p-0.5 text-stone-400 hover:bg-stone-100 hover:text-stone-700"
+              >
+                <X className="h-3 w-3" aria-hidden />
+              </button>
+            </div>
+          )}
+          {removed && (
+            <div
+              data-testid="access-removed"
+              role="alert"
+              className="absolute inset-0 z-50 flex flex-col items-center justify-center gap-3 bg-surface/90 text-center"
             >
-              <X className="h-3 w-3" aria-hidden />
-            </button>
-          </div>
-        )}
-        {removed && (
-          <div
-            data-testid="access-removed"
-            role="alert"
-            className="absolute inset-0 z-50 flex flex-col items-center justify-center gap-3 bg-surface/90 text-center"
-          >
-            <p className="text-lg font-semibold">
-              {removed === "access" ? "Access removed" : "You were signed out"}
-            </p>
-            <p className="max-w-sm text-sm text-stone-600">
-              {removed === "access"
-                ? "This board is no longer shared with you."
-                : "Sign in again to keep working."}
-            </p>
-            <Link href="/" className={button("primary")}>
-              Go to my boards
-            </Link>
-          </div>
+              <p className="text-lg font-semibold">
+                {removed === "access" ? "Access removed" : "You were signed out"}
+              </p>
+              <p className="max-w-sm text-sm text-stone-600">
+                {removed === "access"
+                  ? "This board is no longer shared with you."
+                  : "Sign in again to keep working."}
+              </p>
+              <Link href="/" className={button("primary")}>
+                Go to my boards
+              </Link>
+            </div>
+          )}
+        </div>
+        {splitOpen && (
+          <SplitDocPane
+            boardId={sceneId}
+            boardTitle={title}
+            spaceId={props.spaceId}
+            docId={splitDocId}
+            onSelectDoc={setSplitDocId}
+            onClose={() => setSplitOpen(false)}
+          />
         )}
       </div>
     </div>

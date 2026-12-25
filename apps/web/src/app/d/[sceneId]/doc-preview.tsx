@@ -4,7 +4,7 @@
 import { markdownToHtml, toggleTask } from "@sabbora/rich-blocks/markdown";
 import { renderMermaid } from "@sabbora/rich-blocks/mermaid";
 import { svgDataUrl } from "@sabbora/rich-blocks/render";
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   type DocTransclusion,
   extractTransclusions,
@@ -64,18 +64,65 @@ export function DocPreview({
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const segments = useMemo(() => splitSegments(md), [md]);
+  const [folded, setFolded] = useState<Set<string>>(() => new Set());
+  const [headingCount, setHeadingCount] = useState(0);
 
-  // Add stable heading IDs for ToC links + hydrate ```mermaid code blocks into inert <img> SVGs
+  // Add stable heading IDs for ToC links + foldable H1-H3 toggles + hydrate ```mermaid blocks
   useEffect(() => {
     const root = containerRef.current;
     if (!root || segments.length === 0) return;
 
     const seen = new Map<string, number>();
-    for (const h of root.querySelectorAll("h1,h2,h3,h4,h5,h6")) {
+    const allHeadings = [...root.querySelectorAll<HTMLElement>("h1,h2,h3,h4,h5,h6")];
+    for (const h of allHeadings) {
       const base = slugifyHeading(h.textContent ?? "");
       const n = seen.get(base) ?? 0;
       seen.set(base, n + 1);
       h.id = n === 0 ? base : `${base}-${n}`;
+    }
+    setHeadingCount(allHeadings.filter((h) => ["H1", "H2", "H3"].includes(h.tagName)).length);
+
+    // Inject lightweight fold buttons on H1-H3 headings (idempotent).
+    for (const h of allHeadings) {
+      if (!["H1", "H2", "H3"].includes(h.tagName)) continue;
+      if (h.querySelector(".sab-fold-btn")) continue;
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "sab-fold-btn";
+      btn.dataset.foldId = h.id;
+      btn.setAttribute("aria-label", "Toggle section");
+      btn.setAttribute("aria-expanded", folded.has(h.id) ? "false" : "true");
+      btn.textContent = folded.has(h.id) ? "▸" : "▾";
+      btn.style.cssText =
+        "margin-inline-end:0.4rem;border:0;background:transparent;color:inherit;opacity:0.5;cursor:pointer;font-size:0.85em;padding:0 0.15rem;";
+      h.prepend(btn);
+    }
+
+    // Apply current fold visibility across flat DOM siblings inside each HTML segment.
+    for (const segEl of root.querySelectorAll<HTMLElement>("[data-md-segment]")) {
+      let hiddenBelowLevel: number | null = null;
+      for (const child of segEl.children) {
+        const el = child as HTMLElement;
+        const m = /^H([1-6])$/.exec(el.tagName);
+        if (m) {
+          const level = Number(m[1]);
+          if (hiddenBelowLevel !== null && level <= hiddenBelowLevel) {
+            hiddenBelowLevel = null;
+          }
+          el.style.display = hiddenBelowLevel !== null ? "none" : "";
+          const btn = el.querySelector<HTMLButtonElement>(".sab-fold-btn");
+          if (btn) {
+            const isFolded = folded.has(el.id);
+            btn.textContent = isFolded ? "▸" : "▾";
+            btn.setAttribute("aria-expanded", isFolded ? "false" : "true");
+          }
+          if (hiddenBelowLevel === null && folded.has(el.id)) {
+            hiddenBelowLevel = level;
+          }
+        } else {
+          el.style.display = hiddenBelowLevel !== null ? "none" : "";
+        }
+      }
     }
 
     const boxes = root.querySelectorAll<HTMLInputElement>("input[type='checkbox']");
@@ -121,10 +168,47 @@ export function DocPreview({
     return () => {
       cancelled = true;
     };
-  }, [segments, canEdit, dark]);
+  }, [segments, canEdit, dark, folded]);
+
+  // Unfold automatically when navigating to a #heading hash link (e.g. from ToC outline).
+  useEffect(() => {
+    const onHash = () => {
+      const id = decodeURIComponent(window.location.hash.replace(/^#/, ""));
+      if (!id) return;
+      setFolded((prev) => {
+        if (!prev.has(id)) return prev;
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
+    };
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
+
+  const collapseAll = () => {
+    const root = containerRef.current;
+    if (!root) return;
+    const ids = new Set<string>();
+    for (const h of root.querySelectorAll<HTMLElement>("h1[id],h2[id],h3[id]")) {
+      if (h.id) ids.add(h.id);
+    }
+    setFolded(ids);
+  };
 
   const onClick = (e: React.MouseEvent) => {
     const target = e.target as HTMLElement;
+    const foldBtn = target.closest<HTMLButtonElement>(".sab-fold-btn");
+    if (foldBtn?.dataset.foldId) {
+      const id = foldBtn.dataset.foldId;
+      setFolded((prev) => {
+        const next = new Set(prev);
+        if (next.has(id)) next.delete(id);
+        else next.add(id);
+        return next;
+      });
+      return;
+    }
     if (
       target.tagName === "INPUT" &&
       (target as HTMLInputElement).type === "checkbox" &&
@@ -140,19 +224,43 @@ export function DocPreview({
   };
 
   return (
-    // biome-ignore lint/a11y/useKeyWithClickEvents: native checkboxes handle keyboard events
+    // biome-ignore lint/a11y/useKeyWithClickEvents: native checkboxes and fold buttons handle keyboard events
     <article
       ref={containerRef}
       onClick={onClick}
       data-testid="doc-preview"
       className="note-md sab-doc-prose mx-auto w-full max-w-[78ch] px-6 py-8 text-[15px] leading-relaxed text-stone-800"
     >
+      {headingCount >= 2 && (
+        <div className="mb-3 flex justify-end gap-2 text-[11px] text-stone-500">
+          {folded.size > 0 ? (
+            <button
+              type="button"
+              data-testid="expand-all-headings"
+              onClick={() => setFolded(new Set())}
+              className="cursor-pointer rounded px-2 py-0.5 hover:bg-stone-100 hover:text-stone-900"
+            >
+              Expand all
+            </button>
+          ) : (
+            <button
+              type="button"
+              data-testid="collapse-all-headings"
+              onClick={collapseAll}
+              className="cursor-pointer rounded px-2 py-0.5 hover:bg-stone-100 hover:text-stone-900"
+            >
+              Collapse all
+            </button>
+          )}
+        </div>
+      )}
       {segments.map((seg) =>
         seg.kind === "embed" ? (
           <EmbedCard key={seg.key} sceneId={sceneId} embed={seg.embed} />
         ) : (
           <div
             key={seg.key}
+            data-md-segment="1"
             // biome-ignore lint/security/noDangerouslySetInnerHtml: output is sanitized by rehype-sanitize inside markdownToHtml
             dangerouslySetInnerHTML={{ __html: seg.html }}
           />

@@ -16,6 +16,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { collectionInSpace, folderRoleFor } from "../../../lib/access.ts";
 import { getDb } from "../../../lib/db.ts";
+import { DOC_TEMPLATES } from "../../../lib/doc-templates.ts";
 import { requireUser } from "../../../lib/session.ts";
 import { listTrashOp } from "../../../lib/workspace-ops.ts";
 import { AppHeader } from "../../app-header.tsx";
@@ -45,6 +46,7 @@ import {
 } from "../actions.ts";
 import { Draggable, DropTarget } from "../drag-drop.tsx";
 import { BasesViewBody, BasesViewSwitcher, type ViewMode } from "./bases-views.tsx";
+import { BookmarksStrip } from "./bookmarks-strip.tsx";
 import { FolderSettingsButton } from "./folder-settings.tsx";
 import { TrashView } from "./trash-view.tsx";
 
@@ -291,6 +293,33 @@ export default async function SpacePage({ params, searchParams }: Props) {
                         New doc
                       </button>
                     </form>
+                    <details className="relative">
+                      <summary
+                        data-testid="templates-menu"
+                        className={button("ghost", "sm", "h-9 px-2.5")}
+                      >
+                        Templates
+                      </summary>
+                      <div className={cx(menuPanel, "w-72 gap-1 p-2")}>
+                        {DOC_TEMPLATES.map((tpl) => (
+                          <form key={tpl.id} action={createDoc}>
+                            <input type="hidden" name="spaceId" value={spaceId} />
+                            <input type="hidden" name="folderId" value={folder?.id ?? ""} />
+                            <input type="hidden" name="template" value={tpl.id} />
+                            <button
+                              type="submit"
+                              data-testid={`template-${tpl.id}`}
+                              className={cx(menuItem, "flex-col items-start gap-0.5 py-2")}
+                            >
+                              <span className="font-medium text-stone-900">{tpl.name}</span>
+                              <span className="text-[11px] font-normal text-stone-500">
+                                {tpl.description}
+                              </span>
+                            </button>
+                          </form>
+                        ))}
+                      </div>
+                    </details>
                     <form action={createBoard}>
                       <input type="hidden" name="spaceId" value={spaceId} />
                       <input type="hidden" name="folderId" value={folder?.id ?? ""} />
@@ -327,6 +356,7 @@ export default async function SpacePage({ params, searchParams }: Props) {
                 Only empty folders can be deleted. Move or delete its boards and folders first.
               </Alert>
             )}
+            {!search && <BookmarksStrip />}
             {search && (
               <p className="text-sm text-stone-500">
                 {boards.length} result{boards.length === 1 ? "" : "s"} for “{search}” ·{" "}

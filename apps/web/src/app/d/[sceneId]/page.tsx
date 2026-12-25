@@ -57,6 +57,7 @@ export default async function DocPage({ params }: Props) {
   return (
     <DocEditor
       sceneId={scene.id}
+      spaceId={scene.spaceId}
       initialTitle={scene.title}
       initialMd={scene.docMd ?? ""}
       initialProperties={scene.properties ?? {}}

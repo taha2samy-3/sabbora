@@ -2,6 +2,7 @@ import { CircleUserRound, LogOut } from "lucide-react";
 import Link from "next/link";
 import { CommandSearch } from "./command-search.tsx";
 import { NavLinks } from "./nav-links.tsx";
+import { NotificationBell } from "./notification-bell.tsx";
 import { ThemeToggle } from "./theme-toggle.tsx";
 import { Avatar, Badge, Logo, menuItem, menuPanel } from "./ui.tsx";
 
@@ -17,6 +18,7 @@ export function AppHeader({ user }: Props) {
         <NavLinks />
         <div className="ms-auto flex items-center gap-2">
           <CommandSearch />
+          <NotificationBell />
           <details className="relative" data-menu>
             <summary
               className="flex cursor-pointer items-center gap-2 rounded-full py-1 ps-1 pe-2 text-sm hover:bg-stone-100"

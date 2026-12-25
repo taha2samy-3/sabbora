@@ -11,6 +11,7 @@ import { z } from "zod";
 import { collectionInSpace, folderRoleFor, sceneForUser } from "../../lib/access.ts";
 import { audit } from "../../lib/audit.ts";
 import { getDb } from "../../lib/db.ts";
+import { getDocTemplate } from "../../lib/doc-templates.ts";
 import { permissionsChanged } from "../../lib/live-events.ts";
 import { clientIp } from "../../lib/request-info.ts";
 import { requireUser } from "../../lib/session.ts";
@@ -60,22 +61,22 @@ export async function createBoard(form: FormData) {
 }
 
 export async function createDoc(form: FormData) {
-  const { spaceId, folderId } = z
-    .object({ spaceId: z.string(), folderId: optionalId })
+  const { spaceId, folderId, template } = z
+    .object({ spaceId: z.string(), folderId: optionalId, template: z.string().optional() })
     .parse(Object.fromEntries(form));
   const user = await editorOf(spaceId, folderId);
   const db = getDb();
   if (folderId && !(await collectionInSpace(db, folderId, spaceId))) notFound();
+  const tpl = getDocTemplate(template);
   const id = newId("scene");
   await db.insert(schema.scenes).values({
     id,
     spaceId,
     collectionId: folderId,
     kind: "doc",
-    title: "Untitled doc",
-    docMd:
-      "# Untitled doc\n\nStart writing here. Type `/` for headings, callouts, Mermaid, PlantUML, or board embeds.\n",
-    properties: { status: "draft", tags: [] },
+    title: tpl.defaultTitle,
+    docMd: tpl.body,
+    properties: tpl.properties,
     createdBy: user.id,
     updatedBy: user.id,
   });
@@ -86,7 +87,7 @@ export async function createDoc(form: FormData) {
     targetType: "scene",
     targetId: id,
     ip: clientIp(await headers()),
-    metadata: { kind: "doc" },
+    metadata: { kind: "doc", template: tpl.id },
   });
   redirect(`/d/${id}`);
 }

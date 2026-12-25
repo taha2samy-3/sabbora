@@ -13,6 +13,7 @@ import {
   readBody,
   requireApiUser,
 } from "../../../../lib/http.ts";
+import { diffNewMentions, emitNotifications } from "../../../../lib/mentions.ts";
 import { reindexScene } from "../../../../lib/search-index.ts";
 
 type Ctx = { params: Promise<{ sceneId: string }> };
@@ -121,14 +122,30 @@ export function PUT(req: NextRequest, { params }: Ctx) {
         })
         .where(eq(schema.scenes.id, sceneId))
         .returning({ version: schema.scenes.version, updatedAt: schema.scenes.updatedAt });
-      return updated;
+      return {
+        updated,
+        prevMd: current.docMd ?? "",
+        finalTitle: title ?? current.title,
+      };
     });
 
     void reindexScene(db, sceneId).catch(() => undefined);
+    const addedMentions = diffNewMentions(result.prevMd, docMd);
+    if (addedMentions.length) {
+      void emitNotifications(db, {
+        recipientIds: addedMentions,
+        actorId: user.id,
+        sceneId,
+        kind: "mention_doc",
+        title: `Mentioned you in “${result.finalTitle}”`,
+        body: docMd.slice(0, 180),
+        url: `/d/${sceneId}`,
+      }).catch(() => undefined);
+    }
     return Response.json({
       ok: true,
-      version: result?.version ?? access.scene.version + 1,
-      updatedAt: result?.updatedAt.toISOString() ?? new Date().toISOString(),
+      version: result.updated?.version ?? access.scene.version + 1,
+      updatedAt: result.updated?.updatedAt.toISOString() ?? new Date().toISOString(),
     });
   });
 }
