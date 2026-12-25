@@ -4,6 +4,7 @@ import { sceneAccess } from "@sabbora/db/access";
 import { newId } from "@sabbora/shared";
 import { inArray } from "drizzle-orm";
 import { getEnv } from "./env.ts";
+import { dispatchWorkerJob } from "./smtp-notify.ts";
 
 const USER_LINK_RE = /\/u\/(usr_[0-9a-z]{20})\b/g;
 
@@ -39,15 +40,18 @@ export async function emitNotifications(
   if (!targets.length) return 0;
 
   // Keep only real active users, and never leak private scene titles/snippets to users without access.
+  const validEmails = new Map<string, string>();
   const existing = await db
     .select({
       id: schema.users.id,
+      email: schema.users.email,
       instanceRole: schema.users.instanceRole,
       status: schema.users.status,
     })
     .from(schema.users)
     .where(inArray(schema.users.id, targets));
   const active = existing.filter((u) => u.status === "active");
+  for (const u of active) validEmails.set(u.id, u.email);
   let validIds: string[] = [];
   if (input.sceneId) {
     const maxLinkRole = getEnv().MAX_LINK_ROLE;
@@ -78,5 +82,23 @@ export async function emitNotifications(
       url: input.url.slice(0, 500),
     })),
   );
+
+  // Best-effort SMTP delivery via Mailpit/corporate relay when SMTP_HOST is configured.
+  const env = getEnv();
+  if (env.SMTP_HOST) {
+    for (const userId of validIds) {
+      const to = validEmails.get(userId);
+      if (!to) continue;
+      void dispatchWorkerJob(
+        {
+          kind: "email.mention",
+          to,
+          subject: input.title,
+          body: `${snippet}\n\nOpen: ${env.APP_URL}${input.url}`,
+        },
+        { smtpHost: env.SMTP_HOST, smtpPort: env.SMTP_PORT, smtpFrom: env.SMTP_FROM },
+      ).catch(() => undefined);
+    }
+  }
   return validIds.length;
 }

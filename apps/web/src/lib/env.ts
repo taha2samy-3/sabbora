@@ -101,6 +101,13 @@ const schema = z.object({
   EMBEDDING_API_KEY: z.string().default(""),
   EMBEDDING_MODEL: z.string().default("nomic-embed-text"),
 
+  /** Phase 6 enterprise integrations (all optional; disabled safely when unset). */
+  SCIM_BEARER_TOKEN: z.string().default(""),
+  SMTP_HOST: z.string().default(""),
+  SMTP_PORT: z.coerce.number().int().min(1).max(65535).default(1025),
+  SMTP_FROM: z.string().default("noreply@sabbora.localhost"),
+  AUDIT_WEBHOOK_URL: z.union([z.url(), z.literal("")]).default(""),
+
   ROOT_EMAIL: z.email(),
   ROOT_PASSWORD: z.string().default(""),
   ROOT_LOGIN_ENABLED: bool(true),

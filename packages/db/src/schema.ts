@@ -741,3 +741,39 @@ export const reviewCards = pgTable(
     index("review_cards_user_due_idx").on(t.userId, t.dueAt),
   ],
 );
+
+// ── Phase 6: Living Git Sync & Shared Space Libraries ──
+
+/** Bi-directional GitHub/GitLab binding for Docs/Boards (webhook secret stored AES-256-GCM encrypted). */
+export const gitBindings = pgTable(
+  "git_bindings",
+  {
+    id: text("id").primaryKey(),
+    spaceId: text("space_id")
+      .notNull()
+      .references(() => spaces.id, { onDelete: "cascade" }),
+    sceneId: text("scene_id")
+      .notNull()
+      .references(() => scenes.id, { onDelete: "cascade" }),
+    repoUrl: text("repo_url").notNull(),
+    branch: text("branch").notNull().default("main"),
+    filePath: text("file_path").notNull(),
+    secretEnc: text("secret_enc").notNull(),
+    lastCommitSha: text("last_commit_sha"),
+    lastSyncedAt: ts("last_synced_at"),
+    createdBy: text("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => [index("git_bindings_scene_idx").on(t.sceneId)],
+);
+
+/** Shared team Excalidraw component libraries scoped to a Space. */
+export const spaceLibraries = pgTable("space_libraries", {
+  spaceId: text("space_id")
+    .primaryKey()
+    .references(() => spaces.id, { onDelete: "cascade" }),
+  items: jsonb("items").$type<Record<string, unknown>[]>().notNull().default([]),
+  version: integer("version").notNull().default(0),
+  updatedBy: text("updated_by").references(() => users.id, { onDelete: "set null" }),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+});

@@ -72,3 +72,14 @@ export function mcpLimiterForTokens() {
   });
   return mcpLimiter;
 }
+
+let authCallbackLimiter: ReturnType<typeof createRateLimiter> | null = null;
+/** P0.10 security hardening: cap OIDC callback attempts per client IP per minute. */
+export function authCallbackLimiterForIp() {
+  authCallbackLimiter ??= createRateLimiter({
+    limit: 60,
+    prefix: "sab:rl:oidc",
+    kv: async () => (await import("./valkey.ts")).valkey(),
+  });
+  return authCallbackLimiter;
+}
