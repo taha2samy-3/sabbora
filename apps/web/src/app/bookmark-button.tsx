@@ -2,7 +2,7 @@
 // Reusable personal bookmark toggle for boards, docs, folders, and books (Phase 4A).
 import { Star } from "lucide-react";
 import { useEffect, useState } from "react";
-import { cx } from "./ui.tsx";
+import { cx, iconButton, Tip } from "./ui.tsx";
 
 export function BookmarkButton({
   kind,
@@ -58,20 +58,21 @@ export function BookmarkButton({
   };
 
   return (
-    <button
-      type="button"
-      data-testid="bookmark-button"
-      aria-pressed={saved}
-      aria-label={saved ? "Remove bookmark" : "Bookmark"}
-      title={saved ? "Remove bookmark" : "Pin to bookmarks"}
-      onClick={() => void toggle()}
-      className={cx(
-        "inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-stone-700 transition-colors hover:bg-stone-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand",
-        saved && "text-amber-500 hover:text-amber-600",
-        className,
-      )}
-    >
-      <Star className={cx("h-4 w-4", saved && "fill-current")} aria-hidden />
-    </button>
+    <Tip label={saved ? "Remove bookmark" : "Pin to bookmarks"}>
+      <button
+        type="button"
+        data-testid="bookmark-button"
+        aria-pressed={saved}
+        aria-label={saved ? "Remove bookmark" : "Bookmark"}
+        onClick={() => void toggle()}
+        className={cx(
+          iconButton(false, "sm"),
+          saved && "text-amber-500 hover:text-amber-600",
+          className,
+        )}
+      >
+        <Star className={cx("h-4 w-4", saved && "fill-current")} aria-hidden />
+      </button>
+    </Tip>
   );
 }

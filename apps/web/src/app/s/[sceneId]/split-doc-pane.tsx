@@ -19,7 +19,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { DOC_TEMPLATES } from "../../../lib/doc-templates.ts";
 import { useTheme } from "../../../lib/theme.ts";
 import { DocPreview } from "../../d/[sceneId]/doc-preview.tsx";
-import { button, cx, inputClass, selectSmClass } from "../../ui.tsx";
+import { button, cx, iconButton, inputClass, selectSmClass, Tip } from "../../ui.tsx";
 
 type DocSummary = {
   id: string;
@@ -201,95 +201,108 @@ export function SplitDocPane({
       aria-label="Side-by-side document"
       className="flex h-full w-[min(46vw,560px)] shrink-0 flex-col border-s border-stone-200 bg-surface text-stone-900"
     >
-      <div className="flex h-11 shrink-0 items-center gap-1.5 border-b border-stone-200 px-3">
+      <div className="flex h-12 shrink-0 items-center gap-1.5 border-b border-stone-200 px-3">
         {doc ? (
           <>
-            <span dir="auto" className="min-w-0 flex-1 truncate text-xs font-semibold">
+            <span dir="auto" className="min-w-0 flex-1 truncate text-sm font-semibold">
               {doc.title}
             </span>
-            <span className="text-stone-400" role="status" aria-label={`Doc status: ${status}`}>
-              {status === "saved" && (
-                <CloudCheck className="h-3.5 w-3.5 text-emerald-600" aria-hidden />
-              )}
-              {status === "saving" && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />}
-              {status === "unsaved" && (
-                <span className="inline-block h-1.5 w-1.5 rounded-full bg-amber-500" aria-hidden />
-              )}
-              {(status === "error" || status === "conflict") && (
-                <TriangleAlert className="h-3.5 w-3.5 text-red-600" aria-hidden />
-              )}
-            </span>
+            <Tip label={`Doc status: ${status}`}>
+              <span
+                className="inline-flex h-6 w-6 items-center justify-center text-stone-400"
+                role="status"
+                aria-label={`Doc status: ${status}`}
+              >
+                {status === "saved" && (
+                  <CloudCheck className="h-4 w-4 text-emerald-600" aria-hidden />
+                )}
+                {status === "saving" && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}
+                {status === "unsaved" && (
+                  <span className="inline-block h-2 w-2 rounded-full bg-amber-500" aria-hidden />
+                )}
+                {(status === "error" || status === "conflict") && (
+                  <TriangleAlert className="h-4 w-4 text-red-600" aria-hidden />
+                )}
+              </span>
+            </Tip>
             {canEditDoc && (
-              <div className="flex rounded-md border border-stone-200 p-0.5">
-                <button
-                  type="button"
-                  aria-pressed={view === "edit"}
-                  onClick={() => setView("edit")}
-                  className={cx(
-                    "cursor-pointer rounded px-1.5 py-0.5 text-[11px]",
-                    view === "edit" ? "bg-brand-soft text-brand-strong" : "text-stone-600",
-                  )}
-                  title="Edit Markdown"
-                >
-                  <FileCode2 className="h-3.5 w-3.5" aria-hidden />
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={view === "read"}
-                  onClick={() => setView("read")}
-                  className={cx(
-                    "cursor-pointer rounded px-1.5 py-0.5 text-[11px]",
-                    view === "read" ? "bg-brand-soft text-brand-strong" : "text-stone-600",
-                  )}
-                  title="Preview"
-                >
-                  <Eye className="h-3.5 w-3.5" aria-hidden />
-                </button>
+              <div className="flex items-center gap-0.5 rounded-lg border border-stone-200 p-0.5">
+                <Tip label="Edit Markdown">
+                  <button
+                    type="button"
+                    aria-pressed={view === "edit"}
+                    aria-label="Edit Markdown"
+                    onClick={() => setView("edit")}
+                    className={iconButton(view === "edit", "sm", "h-7 w-7 rounded-md")}
+                  >
+                    <FileCode2 className="h-[18px] w-[18px]" aria-hidden />
+                  </button>
+                </Tip>
+                <Tip label="Preview doc">
+                  <button
+                    type="button"
+                    aria-pressed={view === "read"}
+                    aria-label="Preview doc"
+                    onClick={() => setView("read")}
+                    className={iconButton(view === "read", "sm", "h-7 w-7 rounded-md")}
+                  >
+                    <Eye className="h-[18px] w-[18px]" aria-hidden />
+                  </button>
+                </Tip>
               </div>
             )}
-            <button
-              type="button"
-              onClick={() => void saveWorkspace()}
-              title={savedPair ? "Saved to Pinned Workspaces" : "Pin Doc + Board workspace"}
-              className={button("ghost", "sm", "h-7 w-7 p-0")}
-              aria-label="Save workspace pair"
+            <Tip
+              label={savedPair ? "Saved to Pinned Workspaces" : "Pin Doc + Board workspace"}
+              align="end"
             >
-              {savedPair ? (
-                <BookmarkCheck className="h-3.5 w-3.5 text-emerald-600" aria-hidden />
-              ) : (
-                <BookmarkPlus className="h-3.5 w-3.5" aria-hidden />
-              )}
-            </button>
-            <Link
-              href={`/d/${doc.id}`}
-              className={button("ghost", "sm", "h-7 w-7 p-0")}
-              title="Open full document"
-              aria-label="Open full document"
-            >
-              <ExternalLink className="h-3.5 w-3.5" aria-hidden />
-            </Link>
-            <button
-              type="button"
-              onClick={() => {
-                setSavedPair(false);
-                onSelectDoc(null);
-              }}
-              className={button("ghost", "sm", "px-1.5 text-[11px]")}
-            >
-              Switch
-            </button>
+              <button
+                type="button"
+                onClick={() => void saveWorkspace()}
+                className={iconButton(false, "sm")}
+                aria-label="Save workspace pair"
+              >
+                {savedPair ? (
+                  <BookmarkCheck className="h-[18px] w-[18px] text-emerald-600" aria-hidden />
+                ) : (
+                  <BookmarkPlus className="h-[18px] w-[18px]" aria-hidden />
+                )}
+              </button>
+            </Tip>
+            <Tip label="Open full document" align="end">
+              <Link
+                href={`/d/${doc.id}`}
+                className={iconButton(false, "sm")}
+                aria-label="Open full document"
+              >
+                <ExternalLink className="h-[18px] w-[18px]" aria-hidden />
+              </Link>
+            </Tip>
+            <Tip label="Switch to another document" align="end">
+              <button
+                type="button"
+                onClick={() => {
+                  setSavedPair(false);
+                  onSelectDoc(null);
+                }}
+                className={button("ghost", "sm", "h-8 px-2 text-xs font-medium")}
+              >
+                Switch
+              </button>
+            </Tip>
           </>
         ) : (
-          <span className="flex-1 text-xs font-semibold text-stone-700">Doc beside canvas</span>
+          <span className="flex-1 text-sm font-semibold text-stone-700">Doc beside canvas</span>
         )}
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close split doc pane"
-          className={button("ghost", "sm", "h-7 w-7 p-0")}
-        >
-          <X className="h-4 w-4" aria-hidden />
-        </button>
+        <Tip label="Close side-by-side doc" align="end">
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close split doc pane"
+            className={iconButton(false, "sm")}
+          >
+            <X className="h-[18px] w-[18px]" aria-hidden />
+          </button>
+        </Tip>
       </div>
 
       {!docId ? (

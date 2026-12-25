@@ -2,7 +2,7 @@
 // Export / Import / Embed menu on a board (PPTX, PDF slides, .drawio, tokenized /embed/[token]).
 import { Code2, Download, FileSliders, Upload } from "lucide-react";
 import { useRef, useState } from "react";
-import { cx, menuItem, menuPanel } from "../../ui.tsx";
+import { cx, iconButton, menuItem, menuPanel, Tip } from "../../ui.tsx";
 
 export function BoardActionsMenu({
   sceneId,
@@ -47,14 +47,17 @@ export function BoardActionsMenu({
   };
 
   return (
-    <details className="relative">
+    <details className="group/menu relative">
       <summary
         data-testid="board-export-menu"
-        className="inline-flex h-9 w-9 shrink-0 cursor-pointer list-none items-center justify-center rounded-lg text-stone-700 transition-colors hover:bg-stone-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand [&::-webkit-details-marker]:hidden"
+        className={cx(iconButton(false, "md"), "list-none [&::-webkit-details-marker]:hidden")}
         aria-label="Export, import, and embed"
-        title="Export PPTX / PDF / .drawio or create embed"
       >
-        <Download className="h-[18px] w-[18px]" aria-hidden />
+        <Tip label="Export PPTX / PDF / .drawio or embed" align="end">
+          <span className="inline-flex h-9 w-9 items-center justify-center group-open/menu:[&_[role=tooltip]]:hidden">
+            <Download className="h-[18px] w-[18px]" aria-hidden />
+          </span>
+        </Tip>
       </summary>
       <div className={cx(menuPanel, "w-64 gap-1 p-2")}>
         <a href={`/api/scenes/${sceneId}/export/pptx`} className={menuItem}>
