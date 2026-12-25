@@ -16,6 +16,7 @@ Commit-by-commit details are in [CHANGELOG](CHANGELOG.md), individual tasks in [
 | #5 `fix/review-pr3-pr4` | 17 review fixes | ✅ Merged |
 | #6 `fix/md-editor-blur` | Markdown editor closing at once in dev | ✅ Merged |
 | #7 `feat/mcp-libraries` | Libraries + logos over MCP, one sidebar, library search, sticky notes, comments, presentation | ✅ Merged (`v0.4.0`) |
+| #8 `feat/v1-phase-a-perf-followme` | Phase A UIs (Cmd+K search, backlinks, history, trash, scoped tokens, folder rules), bitmap proxy cache (BUG-9/10), Follow Me sync | ⏳ Open ([ADR 0044](decisions/0044-phase-a-ui-perf-followme.md)) |
 
 Releases: v0.1.0, v0.2.0, v0.3.0, v0.4.0 (images and Helm chart on GHCR, created with `scripts/release.sh`).
 
@@ -108,9 +109,9 @@ Releases: v0.1.0, v0.2.0, v0.3.0, v0.4.0 (images and Helm chart on GHCR, created
 | Item | Details | Phase |
 |---|---|---|
 | Auth security review | CSRF, session fixation, and rate limiting on the OIDC callback | P0.10 |
-| Version history | Checkpoints exist over MCP (ADR 0042); a UI to browse and restore is missing | P3.3 |
+| Version history | History tab + diff preview + restore UI done in PR #8 ([ADR 0044](decisions/0044-phase-a-ui-perf-followme.md)) | P3.3 |
 | Comment notifications | Comments are done (ADR 0043); notifying mentioned people is left | P3.4 |
-| Presentation extras | Present mode is done (ADR 0043); "Follow me" is left | P3.5 |
+| Presentation extras | Present mode (ADR 0043) and Follow Me / Spotlight (ADR 0044, PR #8) done | P3.5 |
 | Markdown M2, Links L2, Diagrams D2 | Second part of the specs | P3.6 |
 | Worker & server-side thumbnails | `apps/worker` with BullMQ | P1.5 (deferred) |
 | Enterprise | Multiple IdPs, SCIM, admin console, retention, backup | Phase 4 |
@@ -120,5 +121,5 @@ Releases: v0.1.0, v0.2.0, v0.3.0, v0.4.0 (images and Helm chart on GHCR, created
 ### Open Bugs
 | ID | Issue | Status |
 |---|---|---|
-| BUG-10 | A large Markdown block (1734×3132) rendered as a gray rectangle instead of its content | Could not reproduce. Will revisit if it happens again |
-| BUG-9 | Zooming a large Markdown block is sluggish (~280ms per step) | Dragging improved. Zoom is still heavy because Excalidraw re-renders the entire SVG |
+| BUG-10 | A large Markdown block (1734×3132) rendered as a gray rectangle instead of its content | Guarded in PR #8: dimensions clamped `<= 2048 px` / `<= 4 MP` + `img.decode()` verification + `1×` DPR retry ([ADR 0044](decisions/0044-phase-a-ui-perf-followme.md)) |
+| BUG-9 | Zooming a large Markdown block is sluggish (~280ms per step) | Improved in PR #8: heavy SVGs rasterized once into DPR-capped PNG proxy inside 64 MB LRU cache ([ADR 0044](decisions/0044-phase-a-ui-perf-followme.md)); re-measure at 4× CPU throttle |
