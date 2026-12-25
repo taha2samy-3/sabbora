@@ -2,7 +2,7 @@
 
 Last updated: 2026-12-25
 
-All PRs #1–#10 are merged on `main` (commit `638abf1`), covering Phase 0, Phase 1, Phase 2 (collaboration, sharing, realtime, links, Teams), the **69-tool / 7-prompt MCP server**, Helm chart, Excalidraw libraries + Iconify logos, single docked sidebar, comments, presentation mode, Docs Foundation (`0009`), Bases views, Dual-Layer Graph, Book Mode, 4-shard parallel CI E2E, and the CI Flamegraph PR bot.
+All PRs #1–#13 are merged on `main` (commit `ccb68e5`), covering Phase 0–5, the **70-tool / 7-prompt MCP server**, Helm chart, Excalidraw libraries + Iconify logos, single docked sidebar, comments, presentation, Docs Foundation (`0009`), Bases views, Dual-Layer Graph, Book Mode, Split View (`Doc | Canvas`), Templates, Bookmarks, Mention Notifications (`0010`), Workshop/Embeds/Layers/PPTX/`.drawio`/Offline Queue (`0011`), PDF++/Smart Connections/Web Clipper/SM-2 Review (`0012`), 4-shard CI E2E, and the CI Flamegraph PR bot.
 
 Commit-by-commit details are in [CHANGELOG](CHANGELOG.md), individual tasks in [phases](phases/README.md), and the rationale for every decision in [decisions](decisions/README.md).
 
@@ -19,7 +19,10 @@ Commit-by-commit details are in [CHANGELOG](CHANGELOG.md), individual tasks in [
 | #8 `feat/v1-phase-a-perf-followme` | Phase A UIs (Cmd+K search, backlinks, history, trash, scoped tokens, folder rules), bitmap proxy cache (BUG-9/10), Follow Me sync | ✅ Merged ([ADR 0044](decisions/0044-phase-a-ui-perf-followme.md)) |
 | #9 `feat/phase1-docs-foundation` | Docs Foundation (`/d/[id]`), `0009_docs_and_books.sql`, Properties, transclusions, Arabic search normalization | ✅ Merged ([ADR 0045](decisions/0045-docs-canvas-book-mode.md)) |
 | #10 `feat/phase2-3-docs-bases-graph-ci-perf` | Bases views, Dual-Layer Graph, Book Mode, 69 MCP tools / 7 prompts, 4-shard Compose E2E, Flamegraph PR bot, concurrent JIT auth fix | ✅ Merged ([ADR 0046](decisions/0046-perf-ci-flamegraph-sharding.md)) |
-| #11 `feat/phase4a-perf-split-templates-notifications` | `layoutGraph` typed-array optimization, Split View (`Doc \| Canvas`), Templates, Bookmarks/Workspaces, Foldable Headings, Mention Notifications (`0010`) | ⏳ In progress ([ADR 0047](decisions/0047-phase4a-perf-split-templates-notifications.md)) |
+| #11 `feat/phase4a-perf-split-templates-notifications` | `layoutGraph` typed-array optimization, Split View (`Doc \| Canvas`), Templates, Bookmarks/Workspaces, Foldable Headings, Mention Notifications (`0010`) | ✅ Merged ([ADR 0047](decisions/0047-phase4a-perf-split-templates-notifications.md)) |
+| #12 `feat/phase4b-workshop-embeds-offline-drawio-layers` | Workshop (timer/voting/reactions), `/embed/[token]`, Layers panel, zero-dep `.pptx` & PDF slides, `.drawio`, Offline IDB queue, WCAG focus, calibrated `rAF` zoom (`0011`) | ✅ Merged ([ADR 0048](decisions/0048-phase4b-workshop-embeds-offline-drawio-layers.md)) |
+| #13 `feat/phase5-pdf-rag-clipper-review` | PDF++ (`/pdfs`, `/pdf/[id]`), Smart Connections (`local-hash-v1` + optional API), MCP #70 `find_related`, Web Clipper (`POST /api/clip`), SM-2 `#review` (`0012`) | ✅ Merged ([ADR 0049](decisions/0049-phase5-pdf-rag-clipper-review.md)) |
+| #14 `feat/phase6-git-enterprise-hardening` | Living Git Sync (`git_bindings` + HMAC webhook), OAuth 2.1 discovery (RFC 9728/8414), Space Libraries, Admin Audit/SIEM, OIDC Back-Channel Logout 1.0, SCIM 2.0, zero-dep SMTP Mailpit notifier, P0.10 rate limit (`0013`) | ⏳ In progress ([ADR 0050](decisions/0050-phase6-git-enterprise-security-hardening.md)) |
 
 Releases: v0.1.0, v0.2.0, v0.3.0, v0.4.0 (images and Helm chart on GHCR, created with `scripts/release.sh`).
 
@@ -96,9 +99,10 @@ Releases: v0.1.0, v0.2.0, v0.3.0, v0.4.0 (images and Helm chart on GHCR, created
 - [x] Docs Foundation (`0009`), Bases views (`Grid | Book | Table | Cards | Kanban`), Dual-Layer Graph (`/graph` + sidebar Local Graph + Unlinked Mentions), Book Mode (`/books/[id]` + `/print`), 69 MCP tools / 7 prompts (PR #9, PR #10).
 - [x] 4-shard parallel Compose E2E + CI Performance, Flamegraph & Observability PR comment bot (PR #10).
 - [x] Phase 4A (`0010`): `layoutGraph` typed-array optimization, empty-board zoom short-circuit, Doc+Canvas Split View, Templates (`ADR`/`RFC`/`Postmortem`/`Runbook`/`Chapter`), Bookmarks & Saved Split Workspaces, Foldable Headings, in-app Mention Notifications (PR #11).
-- [ ] Phase 4B: Workshop tools (timer, voting, reactions, `0011`), PDF/PPTX slide exports, offline IndexedDB queue, Layers panel, WCAG 2.1 AA outline, `.drawio` import/export, `/embed/[token]`.
-- [ ] Phase 5 (`0012`): PDF++ deep-link annotations, Smart Connections (`pgvector` RAG), Web Clipper (`POST /api/clip`), Spaced Repetition `#review`.
-- [ ] Phase 6 (`0013`): Living Git Sync webhook/PR bot, OAuth 2.1 for MCP (RFC 9728/8414/8707), Shared Space Libraries (`space_libraries`), `apps/worker` (BullMQ + headless Chromium Arabic RTL PDF/renders/thumbnails + SMTP email), Admin Audit Log UI + SIEM export, OIDC Back-Channel Logout 1.0, SCIM 2.0, P0.10 security review, tools image shrink, air-gapped bundle (P4.8).
+- [x] Phase 4B (`0011`): Workshop tools (timer, voting, reactions), `/embed/[token]`, Layers panel, zero-dep OOXML `.pptx` & PDF slides, XXE-safe `.drawio` import/export, Offline IndexedDB queue, WCAG `:focus-visible`/reduced-motion, calibrated `rAF` zoom (PR #12).
+- [x] Phase 5 (`0012`): PDF++ deep-link annotations, Smart Connections (`double precision[]` no-`pgvector` fallback + optional API + MCP #70 `find_related`), Web Clipper (`POST /api/clip`), Spaced Repetition `#review` (PR #13).
+- [x] Phase 6 (`0013`): Living Git Sync webhook/PR comment helper, OAuth 2.1 discovery for MCP (RFC 9728/8414), Shared Space Libraries (`space_libraries`), Admin Audit Log UI + SIEM NDJSON/webhook, OIDC Back-Channel Logout 1.0, SCIM 2.0 (disabled safely when unset), zero-dep SMTP Mailpit notifier + job dispatcher, P0.10 `/auth/callback` rate limit (PR #14).
+- [ ] External ops items: Teams real tenant upload, `kind`/`k3d` Helm validation (**not** `do-fra1-prod`), air-gapped offline mirror test (`P4.8`), and `tools` Docker image shrink (~960 MB).
 
 ### UI
 - [ ] Migrate older views with hand-written classes (`notes-panel`, `markdown-blocks`) to `ui.tsx` over time.

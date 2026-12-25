@@ -1,5 +1,7 @@
 import { type ActorType, type DbLike, schema } from "@sabbora/db";
 import { newId } from "@sabbora/shared";
+import { getEnv } from "./env.ts";
+import { dispatchWorkerJob } from "./smtp-notify.ts";
 
 export type AuditEvent = {
   actorType: ActorType;
@@ -12,8 +14,9 @@ export type AuditEvent = {
 };
 
 export async function audit(db: DbLike, e: AuditEvent): Promise<void> {
+  const id = newId("audit");
   await db.insert(schema.auditLogs).values({
-    id: newId("audit"),
+    id,
     actorType: e.actorType,
     actorId: e.actorId ?? null,
     action: e.action,
@@ -22,4 +25,14 @@ export async function audit(db: DbLike, e: AuditEvent): Promise<void> {
     metadata: e.metadata ?? {},
     ip: e.ip ?? null,
   });
+  const siemUrl = getEnv().AUDIT_WEBHOOK_URL;
+  if (siemUrl) {
+    void dispatchWorkerJob(
+      {
+        kind: "audit.siem",
+        event: { id, ...e, createdAt: new Date().toISOString() },
+      },
+      { siemUrl },
+    ).catch(() => undefined);
+  }
 }

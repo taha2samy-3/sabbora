@@ -5,6 +5,7 @@ import { getDb } from "../../../lib/db.ts";
 import { getEnv } from "../../../lib/env.ts";
 import { exchangeCode, FLOW_COOKIE, getOidcConfig, openFlow } from "../../../lib/oidc.ts";
 import { LoginDenied, provisionUser } from "../../../lib/provision.ts";
+import { authCallbackLimiterForIp } from "../../../lib/rate-limit.ts";
 import { clientIp } from "../../../lib/request-info.ts";
 import { createSession } from "../../../lib/session.ts";
 
@@ -24,6 +25,8 @@ export async function GET(req: NextRequest) {
   // redirect_uri sent to the token endpoint matches the one registered at the IdP.
   const currentUrl = new URL(`${req.nextUrl.pathname}${req.nextUrl.search}`, env.APP_URL);
   const ip = clientIp(req.headers);
+  const rate = await authCallbackLimiterForIp().hit(ip ?? "unknown");
+  if (!rate.ok) return fail("callback_failed");
   const db = getDb();
 
   let tokens: Awaited<ReturnType<typeof exchangeCode>>;

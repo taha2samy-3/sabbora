@@ -27,6 +27,7 @@ export const ID_PREFIXES = {
   pdfDoc: "pdf",
   pdfAnnotation: "pan",
   reviewCard: "rvc",
+  gitBinding: "git",
 } as const;
 
 export type IdKind = keyof typeof ID_PREFIXES;
