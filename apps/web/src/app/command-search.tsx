@@ -165,9 +165,9 @@ export function CommandSearch({ compact = false, currentSceneId, onJumpSameBoard
           data-testid="global-search-trigger"
           aria-label={`Search workspace (${kbd})`}
           title={`Search workspace (${kbd})`}
-          className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-stone-700 transition-colors hover:bg-stone-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+          className="inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg text-stone-700 transition-colors hover:bg-stone-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
         >
-          <Search className="h-4 w-4" aria-hidden />
+          <Search className="h-[18px] w-[18px]" aria-hidden />
         </button>
       ) : (
         <button

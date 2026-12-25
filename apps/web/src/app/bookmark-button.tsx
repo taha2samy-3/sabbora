@@ -2,7 +2,7 @@
 // Reusable personal bookmark toggle for boards, docs, folders, and books (Phase 4A).
 import { Star } from "lucide-react";
 import { useEffect, useState } from "react";
-import { button, cx } from "./ui.tsx";
+import { cx } from "./ui.tsx";
 
 export function BookmarkButton({
   kind,
@@ -66,7 +66,7 @@ export function BookmarkButton({
       title={saved ? "Remove bookmark" : "Pin to bookmarks"}
       onClick={() => void toggle()}
       className={cx(
-        button("ghost", "sm", "h-8 w-8 p-0"),
+        "inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-stone-700 transition-colors hover:bg-stone-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand",
         saved && "text-amber-500 hover:text-amber-600",
         className,
       )}

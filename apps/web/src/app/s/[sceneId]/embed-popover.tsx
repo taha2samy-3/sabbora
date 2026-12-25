@@ -2,7 +2,7 @@
 // Export / Import / Embed menu on a board (PPTX, PDF slides, .drawio, tokenized /embed/[token]).
 import { Code2, Download, FileSliders, Upload } from "lucide-react";
 import { useRef, useState } from "react";
-import { button, cx, menuItem, menuPanel } from "../../ui.tsx";
+import { cx, menuItem, menuPanel } from "../../ui.tsx";
 
 export function BoardActionsMenu({
   sceneId,
@@ -50,11 +50,11 @@ export function BoardActionsMenu({
     <details className="relative">
       <summary
         data-testid="board-export-menu"
-        className={button("ghost", "sm", "h-8 w-8 p-0")}
+        className="inline-flex h-9 w-9 shrink-0 cursor-pointer list-none items-center justify-center rounded-lg text-stone-700 transition-colors hover:bg-stone-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand [&::-webkit-details-marker]:hidden"
         aria-label="Export, import, and embed"
         title="Export PPTX / PDF / .drawio or create embed"
       >
-        <Download className="h-4 w-4" aria-hidden />
+        <Download className="h-[18px] w-[18px]" aria-hidden />
       </summary>
       <div className={cx(menuPanel, "w-64 gap-1 p-2")}>
         <a href={`/api/scenes/${sceneId}/export/pptx`} className={menuItem}>
