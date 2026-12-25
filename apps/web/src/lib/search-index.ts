@@ -5,12 +5,13 @@ import { batchSceneAccess } from "@sabbora/db/access";
 import { newId } from "@sabbora/shared";
 import { and, asc, desc, eq, gt, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import { parseBoardLink } from "./board-links.ts";
+import { extractTransclusions, normalizeSearchText } from "./doc-core.ts";
 import { getEnv } from "./env.ts";
 
 export type SearchDoc = {
   itemKey: string;
   elementId: string | null;
-  sourceKind: "title" | "text" | "markdown" | "note";
+  sourceKind: "title" | "text" | "markdown" | "note" | "doc";
   content: string;
 };
 
@@ -108,10 +109,16 @@ export function extractBoardLinks(
   return out;
 }
 
-/** Rebuild a board's search index and outgoing backlink rows (best-effort, non-blocking). */
+/** Rebuild a board or doc's search index and outgoing backlink rows (best-effort, non-blocking). */
 export async function reindexScene(db: DbLike, sceneId: string): Promise<void> {
   const [scene] = await db
-    .select({ title: schema.scenes.title, data: schema.scenes.data })
+    .select({
+      kind: schema.scenes.kind,
+      title: schema.scenes.title,
+      docMd: schema.scenes.docMd,
+      properties: schema.scenes.properties,
+      data: schema.scenes.data,
+    })
     .from(schema.scenes)
     .where(and(eq(schema.scenes.id, sceneId), isNull(schema.scenes.deletedAt)))
     .limit(1);
@@ -122,6 +129,28 @@ export async function reindexScene(db: DbLike, sceneId: string): Promise<void> {
     .where(eq(schema.sceneNotes.sceneId, sceneId));
 
   const docs = extractSearchDocs(scene.title, scene.data.elements);
+  if (scene.kind === "doc" && scene.docMd?.trim()) {
+    docs.push({
+      itemKey: "doc:body",
+      elementId: null,
+      sourceKind: "doc",
+      content: scene.docMd.trim().slice(0, 50_000),
+    });
+  }
+  const propText = Object.entries(scene.properties ?? {})
+    .flatMap(([k, v]) =>
+      Array.isArray(v) ? v.map((x) => `${k}:${String(x)}`) : [`${k}:${String(v)}`],
+    )
+    .join(" ")
+    .trim();
+  if (propText) {
+    docs.push({
+      itemKey: "doc:props",
+      elementId: null,
+      sourceKind: scene.kind === "doc" ? "doc" : "title",
+      content: propText.slice(0, 4_000),
+    });
+  }
   for (const n of notes) {
     if (n.body.trim()) {
       docs.push({
@@ -135,6 +164,29 @@ export async function reindexScene(db: DbLike, sceneId: string): Promise<void> {
 
   const origin = getEnv().APP_URL;
   const links = extractBoardLinks(sceneId, scene.data.elements, notes, origin);
+  if (scene.kind === "doc" && scene.docMd) {
+    for (const m of scene.docMd.matchAll(MD_LINK_RE)) {
+      if (!m[1]) continue;
+      const parsed = parseBoardLink(m[1], origin);
+      if (parsed && parsed.sceneId !== sceneId) {
+        links.push({
+          fromElementId: null,
+          toSceneId: parsed.sceneId,
+          toElementId: parsed.elementId ?? null,
+          kind: parsed.elementId ? "element" : "board",
+        });
+      }
+    }
+    for (const t of extractTransclusions(scene.docMd)) {
+      if (t.targetId === sceneId) continue;
+      links.push({
+        fromElementId: null,
+        toSceneId: t.targetId,
+        toElementId: t.fragmentKind === "element" ? t.fragment : null,
+        kind: t.fragmentKind === "element" ? "element" : "board",
+      });
+    }
+  }
 
   await db.transaction(async (tx) => {
     await tx.delete(schema.sceneSearchIndex).where(eq(schema.sceneSearchIndex.sceneId, sceneId));
@@ -176,7 +228,7 @@ export async function reindexScene(db: DbLike, sceneId: string): Promise<void> {
   });
 }
 
-export type SearchHitKind = "title" | "text" | "markdown" | "note" | "comment";
+export type SearchHitKind = "title" | "text" | "markdown" | "note" | "comment" | "doc";
 
 export type SearchHit = {
   board_id: string;
@@ -245,7 +297,9 @@ export async function searchContentPageForUser(
 ): Promise<{ results: SearchHit[]; truncated: boolean }> {
   const q = query.trim();
   if (!q) return { results: [], truncated: false };
+  const qNorm = normalizeSearchText(q);
   const like = `%${q.replace(/[\\%_]/g, "\\$&")}%`;
+  const likeNorm = `%${qNorm.replace(/[\\%_]/g, "\\$&")}%`;
   const kinds = opts?.kinds?.length ? opts.kinds : null;
   const docKinds = kinds
     ? kinds.filter((k): k is SearchDoc["sourceKind"] => k !== "comment")
@@ -277,6 +331,7 @@ export async function searchContentPageForUser(
             sceneId: schema.sceneSearchIndex.sceneId,
             itemKey: schema.sceneSearchIndex.itemKey,
             sceneTitle: schema.scenes.title,
+            sceneKind: schema.scenes.kind,
             elementId: schema.sceneSearchIndex.elementId,
             sourceKind: schema.sceneSearchIndex.sourceKind,
             content: schema.sceneSearchIndex.content,
@@ -288,7 +343,7 @@ export async function searchContentPageForUser(
               isNull(schema.scenes.deletedAt),
               opts?.spaceId ? eq(schema.scenes.spaceId, opts.spaceId) : undefined,
               docKinds ? inArray(schema.sceneSearchIndex.sourceKind, docKinds) : undefined,
-              sql`(to_tsvector('simple', ${schema.sceneSearchIndex.content}) @@ plainto_tsquery('simple', ${q}) OR ${schema.sceneSearchIndex.content} ILIKE ${like})`,
+              sql`(to_tsvector('simple', ${schema.sceneSearchIndex.content}) @@ plainto_tsquery('simple', ${q}) OR ${schema.sceneSearchIndex.content} ILIKE ${like} OR translate(regexp_replace(${schema.sceneSearchIndex.content}, '[\\u064B-\\u065F\\u0670\\u0640]', '', 'g'), 'أإآٱةى', 'ااااهي') ILIKE ${likeNorm})`,
               cursor
                 ? or(
                     gt(schema.sceneSearchIndex.sceneId, cursor.sceneId),
@@ -307,13 +362,14 @@ export async function searchContentPageForUser(
     });
     truncated = truncated || docPage.truncated;
     for (const r of docPage.items) {
+      const base = r.sceneKind === "doc" ? `/d/${r.sceneId}` : `/s/${r.sceneId}`;
       results.push({
         board_id: r.sceneId,
         board_title: r.sceneTitle,
         element_id: r.elementId,
         kind: r.sourceKind,
         snippet: r.content.slice(0, 240),
-        url: r.elementId ? `/s/${r.sceneId}?el=${r.elementId}` : `/s/${r.sceneId}`,
+        url: r.elementId && r.sceneKind !== "doc" ? `${base}?el=${r.elementId}` : base,
       });
     }
   }

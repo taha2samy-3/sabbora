@@ -21,6 +21,7 @@ type FilterKind = "all" | SearchHitKind;
 
 const FILTERS: { value: FilterKind; label: string }[] = [
   { value: "all", label: "All" },
+  { value: "doc", label: "Docs" },
   { value: "title", label: "Boards" },
   { value: "markdown", label: "Markdown" },
   { value: "text", label: "Text" },
@@ -29,6 +30,7 @@ const FILTERS: { value: FilterKind; label: string }[] = [
 ];
 
 const KIND_META: Record<SearchHitKind, { label: string; Icon: typeof FileText }> = {
+  doc: { label: "Doc", Icon: FileText },
   title: { label: "Board", Icon: LayoutDashboard },
   markdown: { label: "Markdown", Icon: FileText },
   text: { label: "Text", Icon: Type },

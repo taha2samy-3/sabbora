@@ -1,0 +1,413 @@
+"use client";
+// Full-page Markdown Doc Editor (Edit | Split | Read) on the unified scenes table (ADR 0045).
+import { MarkdownEditor } from "@sabbora/rich-blocks/editor";
+import type { LinkCompleter } from "@sabbora/rich-blocks/link-complete";
+import type { Role } from "@sabbora/shared";
+import { canEdit as roleCanEdit } from "@sabbora/shared";
+import {
+  ArrowLeft,
+  BookmarkPlus,
+  ChevronRight,
+  CloudCheck,
+  Columns2,
+  Eye,
+  FileCode2,
+  ListTree,
+  Loader2,
+  Share2,
+  SlidersHorizontal,
+  TriangleAlert,
+} from "lucide-react";
+import Link from "next/link";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { extractHeadings } from "../../../lib/doc-core.ts";
+import { useTheme } from "../../../lib/theme.ts";
+import { CommandSearch } from "../../command-search.tsx";
+import { ShareButton } from "../../share/share-dialog.tsx";
+import { button, cx, inputClass, selectSmClass } from "../../ui.tsx";
+import { DocPreview } from "./doc-preview.tsx";
+
+type ViewMode = "edit" | "split" | "read";
+type SaveState = "saved" | "unsaved" | "saving" | "conflict" | "error" | "readonly";
+
+const completeLinks: LinkCompleter = async (kind, q) => {
+  const res = await fetch(`/api/search/targets?kind=${kind}&q=${encodeURIComponent(q)}`);
+  if (!res.ok) return [];
+  const { results } = (await res.json()) as {
+    results: { id: string; label: string; detail: string }[];
+  };
+  return results.map((r) => ({
+    label: r.label,
+    detail: r.detail,
+    href: kind === "board" ? `/s/${r.id}` : `/u/${r.id}`,
+  }));
+};
+
+type Props = {
+  sceneId: string;
+  initialTitle: string;
+  initialMd: string;
+  initialProperties: Record<string, unknown>;
+  initialVersion: number;
+  role: Role;
+  canShare: boolean;
+  backHref: string;
+  crumbs: { label: string; href: string }[];
+};
+
+const STATUS_OPTS = ["", "draft", "in-review", "accepted", "deprecated"];
+
+export function DocEditor({
+  sceneId,
+  initialTitle,
+  initialMd,
+  initialProperties,
+  initialVersion,
+  role,
+  canShare,
+  backHref,
+  crumbs,
+}: Props) {
+  const canEdit = roleCanEdit(role);
+  const { dark } = useTheme();
+  const [title, setTitle] = useState(initialTitle);
+  const [md, setMd] = useState(initialMd);
+  const [properties, setProperties] = useState<Record<string, unknown>>(initialProperties);
+  const [tagsDraft, setTagsDraft] = useState(
+    Array.isArray(initialProperties.tags) ? initialProperties.tags.map(String).join(", ") : "",
+  );
+  const [mode, setMode] = useState<ViewMode>(canEdit ? "split" : "read");
+  const [showProps, setShowProps] = useState(true);
+  const [showToc, setShowToc] = useState(true);
+  const [status, setStatus] = useState<SaveState>(canEdit ? "saved" : "readonly");
+  const versionRef = useRef(initialVersion);
+  const dirtyRef = useRef(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const latestRef = useRef({ title, md, properties });
+  latestRef.current = { title, md, properties };
+
+  const headings = useMemo(() => extractHeadings(md), [md]);
+
+  const save = useCallback(
+    async (checkpoint = false) => {
+      if (!canEdit) return;
+      if (timerRef.current) clearTimeout(timerRef.current);
+      setStatus("saving");
+      const snap = latestRef.current;
+      try {
+        const res = await fetch(`/api/docs/${sceneId}`, {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            title: snap.title.trim() || "Untitled doc",
+            docMd: snap.md,
+            properties: snap.properties,
+            expectedVersion: versionRef.current,
+            saveCheckpoint: checkpoint,
+          }),
+        });
+        if (res.status === 409) {
+          setStatus("conflict");
+          return;
+        }
+        if (!res.ok) throw new Error(`Save failed (${res.status})`);
+        const data = (await res.json()) as { version: number };
+        versionRef.current = data.version;
+        dirtyRef.current = false;
+        setStatus("saved");
+      } catch {
+        setStatus("error");
+      }
+    },
+    [canEdit, sceneId],
+  );
+
+  const scheduleSave = useCallback(() => {
+    if (!canEdit) return;
+    dirtyRef.current = true;
+    setStatus("unsaved");
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => void save(false), 800);
+  }, [canEdit, save]);
+
+  useEffect(
+    () => () => {
+      if (timerRef.current) clearTimeout(timerRef.current);
+    },
+    [],
+  );
+
+  const updateProp = (key: string, val: unknown) => {
+    setProperties((p) => {
+      const next = { ...p };
+      if (val === "" || val === undefined) delete next[key];
+      else next[key] = val;
+      return next;
+    });
+    scheduleSave();
+  };
+
+  return (
+    <div className="flex h-dvh flex-col bg-surface text-stone-900">
+      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-stone-200 bg-surface px-3">
+        <Link href={backHref} className={button("ghost", "sm", "h-8 w-8 p-0")} aria-label="Back">
+          <ArrowLeft className="h-4 w-4" aria-hidden />
+        </Link>
+        <nav className="flex min-w-0 flex-1 items-center gap-1 text-sm" aria-label="Breadcrumb">
+          {crumbs.map((c) => (
+            <span key={c.href} className="hidden items-center gap-1 text-stone-500 sm:flex">
+              <Link href={c.href} className="truncate hover:text-stone-900">
+                {c.label}
+              </Link>
+              <ChevronRight className="h-3.5 w-3.5 text-stone-400" aria-hidden />
+            </span>
+          ))}
+          {canEdit ? (
+            <input
+              dir="auto"
+              value={title}
+              maxLength={200}
+              aria-label="Document title"
+              onChange={(e) => {
+                setTitle(e.target.value);
+                scheduleSave();
+              }}
+              className="min-w-0 flex-1 rounded-md bg-transparent px-1.5 py-0.5 font-semibold text-stone-900 outline-none hover:bg-stone-100 focus:bg-stone-50 focus:ring-2 focus:ring-brand/30"
+            />
+          ) : (
+            <span dir="auto" className="truncate px-1.5 font-semibold text-stone-900">
+              {title}
+            </span>
+          )}
+        </nav>
+
+        {/* Save status */}
+        {status !== "readonly" && (
+          <span className="flex shrink-0 items-center gap-1 text-xs text-stone-500" role="status">
+            {status === "saved" && <CloudCheck className="h-4 w-4 text-emerald-600" aria-hidden />}
+            {status === "saving" && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />}
+            {status === "unsaved" && (
+              <span className="h-1.5 w-1.5 rounded-full bg-amber-500" aria-hidden />
+            )}
+            {(status === "error" || status === "conflict") && (
+              <TriangleAlert className="h-3.5 w-3.5 text-red-600" aria-hidden />
+            )}
+            <span className="hidden md:inline">
+              {status === "saved"
+                ? "Saved"
+                : status === "saving"
+                  ? "Saving…"
+                  : status === "unsaved"
+                    ? "Unsaved"
+                    : status === "conflict"
+                      ? "Conflict"
+                      : "Save failed"}
+            </span>
+          </span>
+        )}
+        {status === "conflict" && (
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className={button("secondary", "sm")}
+          >
+            Reload
+          </button>
+        )}
+
+        {/* Mode switch */}
+        {canEdit && (
+          <div className="hidden rounded-lg border border-stone-200 p-0.5 sm:flex">
+            {(
+              [
+                { id: "edit", label: "Edit", Icon: FileCode2 },
+                { id: "split", label: "Split", Icon: Columns2 },
+                { id: "read", label: "Read", Icon: Eye },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                aria-pressed={mode === opt.id}
+                onClick={() => setMode(opt.id)}
+                className={cx(
+                  "inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs font-medium",
+                  mode === opt.id
+                    ? "bg-brand-soft text-brand-strong"
+                    : "text-stone-600 hover:bg-stone-100",
+                )}
+              >
+                <opt.Icon className="h-3.5 w-3.5" aria-hidden />
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {canEdit && (
+          <button
+            type="button"
+            onClick={() => void save(true)}
+            title="Save checkpoint snapshot"
+            className={button("ghost", "sm", "h-8 w-8 p-0")}
+            aria-label="Save checkpoint"
+          >
+            <BookmarkPlus className="h-4 w-4" aria-hidden />
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={() => setShowProps((v) => !v)}
+          aria-pressed={showProps}
+          title="Toggle properties"
+          className={button("ghost", "sm", "h-8 w-8 p-0")}
+          aria-label="Toggle properties"
+        >
+          <SlidersHorizontal className="h-4 w-4" aria-hidden />
+        </button>
+        <button
+          type="button"
+          onClick={() => setShowToc((v) => !v)}
+          aria-pressed={showToc}
+          title="Toggle outline"
+          className={button("ghost", "sm", "h-8 w-8 p-0")}
+          aria-label="Toggle outline"
+        >
+          <ListTree className="h-4 w-4" aria-hidden />
+        </button>
+        <CommandSearch compact />
+        {canShare && (
+          <ShareButton
+            target={{ kind: "scene", id: sceneId }}
+            icon={<Share2 className="h-3.5 w-3.5" aria-hidden />}
+            className={button("primary", "sm")}
+          />
+        )}
+      </header>
+
+      {/* Obsidian-style Properties Bar */}
+      {showProps && (
+        <div
+          data-testid="doc-properties-bar"
+          className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-stone-200 bg-stone-50/70 px-4 py-2 text-xs text-stone-600"
+        >
+          <label className="inline-flex items-center gap-1.5">
+            <span className="font-medium text-stone-500">Status</span>
+            <select
+              disabled={!canEdit}
+              value={String(properties.status ?? "")}
+              onChange={(e) => updateProp("status", e.target.value)}
+              className={cx(selectSmClass, "border-stone-200 bg-surface")}
+            >
+              {STATUS_OPTS.map((opt) => (
+                <option key={opt || "none"} value={opt}>
+                  {opt || "None"}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="inline-flex items-center gap-1.5">
+            <span className="font-medium text-stone-500">Service</span>
+            <input
+              disabled={!canEdit}
+              value={String(properties.service ?? "")}
+              placeholder="e.g. auth-gateway"
+              onChange={(e) => updateProp("service", e.target.value)}
+              className={cx(inputClass, "h-7 w-36 px-2 text-xs")}
+            />
+          </label>
+          <label className="inline-flex items-center gap-1.5">
+            <span className="font-medium text-stone-500">Tags</span>
+            <input
+              disabled={!canEdit}
+              value={tagsDraft}
+              placeholder="keycloak, envoy, bff"
+              onChange={(e) => {
+                setTagsDraft(e.target.value);
+                const arr = e.target.value
+                  .split(",")
+                  .map((s) => s.trim())
+                  .filter(Boolean);
+                updateProp("tags", arr.length ? arr : undefined);
+              }}
+              className={cx(inputClass, "h-7 w-48 px-2 text-xs")}
+            />
+          </label>
+        </div>
+      )}
+
+      {/* Main Content Area */}
+      <div className="flex min-h-0 flex-1">
+        {(mode === "edit" || mode === "split") && canEdit && (
+          <div
+            className={cx(
+              "min-h-0 min-w-0 overflow-y-auto border-stone-200 bg-surface",
+              mode === "split" ? "w-1/2 border-e" : "w-full",
+            )}
+          >
+            <MarkdownEditor
+              value={md}
+              onChange={(next) => {
+                setMd(next);
+                scheduleSave();
+              }}
+              onDone={() => void save(false)}
+              onBlur={() => {
+                if (dirtyRef.current) void save(false);
+              }}
+              complete={completeLinks}
+              slashCommands
+              fullHeight
+              minRows={24}
+            />
+          </div>
+        )}
+
+        {(mode === "read" || mode === "split") && (
+          <div
+            className={cx(
+              "min-h-0 min-w-0 overflow-y-auto bg-canvas/40",
+              mode === "split" ? "w-1/2" : "flex-1",
+            )}
+          >
+            <DocPreview
+              sceneId={sceneId}
+              md={md}
+              canEdit={canEdit}
+              dark={dark}
+              onChangeMd={(next) => {
+                setMd(next);
+                scheduleSave();
+              }}
+            />
+          </div>
+        )}
+
+        {/* Auto-generated Heading Outline / ToC */}
+        {showToc && headings.length > 0 && (
+          <aside
+            aria-label="Table of contents"
+            className="hidden w-56 shrink-0 overflow-y-auto border-s border-stone-200 bg-surface p-3 lg:block"
+          >
+            <p className="mb-2 text-[11px] font-semibold tracking-wide text-stone-400 uppercase">
+              On this page
+            </p>
+            <ul className="flex flex-col gap-1 text-xs">
+              {headings.map((h) => (
+                <li key={h.slug} style={{ paddingInlineStart: `${(h.level - 1) * 10}px` }}>
+                  <a
+                    dir="auto"
+                    href={`#${h.slug}`}
+                    className="block truncate rounded px-1.5 py-1 text-stone-600 hover:bg-stone-100 hover:text-stone-900"
+                  >
+                    {h.text}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </aside>
+        )}
+      </div>
+    </div>
+  );
+}

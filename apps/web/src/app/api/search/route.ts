@@ -5,7 +5,7 @@ import { HttpError, handle, requireApiUser } from "../../../lib/http.ts";
 import { searchBoards } from "../../../lib/link-targets.ts";
 import { type SearchHitKind, searchContentPageForUser } from "../../../lib/search-index.ts";
 
-const ALLOWED_TYPES = new Set(["all", "title", "text", "markdown", "note", "comment"]);
+const ALLOWED_TYPES = new Set(["all", "doc", "title", "text", "markdown", "note", "comment"]);
 
 export function GET(req: NextRequest) {
   return handle(async () => {

@@ -34,3 +34,4 @@
 |---|---|---|
 | [plans/0001-sidebar-like-excalidraw.md](plans/0001-sidebar-like-excalidraw.md) | One sidebar like Excalidraw: Search, Library with search, Notes, Comments, Presentation, sticky notes | In progress |
 | [plans/0002-v1-master-roadmap.md](plans/0002-v1-master-roadmap.md) | Sabbora v1.0 master roadmap & whiteboard improvement plan (Phases A–E, RFCs, migrations `0009`–`0012`) | In progress |
+| [plans/0003-docs-canvas-book-mode.md](plans/0003-docs-canvas-book-mode.md) | v2 complete plan: Engineering Docs + Canvas + Book Mode + Obsidian 2025–2026 features (Properties, Bases, Graph, Tags, Arabic search, PDF++, RAG, Git Sync) | In progress |

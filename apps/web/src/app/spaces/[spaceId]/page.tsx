@@ -3,6 +3,7 @@ import { canEdit, canGrant } from "@sabbora/shared";
 import { and, asc, desc, eq, ilike, isNull } from "drizzle-orm";
 import {
   ChevronRight,
+  FileText,
   Folder,
   LayoutDashboard,
   Pencil,
@@ -35,6 +36,7 @@ import {
 } from "../../ui.tsx";
 import {
   createBoard,
+  createDoc,
   createFolder,
   deleteBoard,
   deleteFolder,
@@ -119,7 +121,9 @@ export default async function SpacePage({ params, searchParams }: Props) {
     db
       .select({
         id: schema.scenes.id,
+        kind: schema.scenes.kind,
         title: schema.scenes.title,
+        properties: schema.scenes.properties,
         updatedAt: schema.scenes.updatedAt,
         thumbnailKey: schema.scenes.thumbnailKey,
         version: schema.scenes.version,
@@ -267,6 +271,18 @@ export default async function SpacePage({ params, searchParams }: Props) {
                         </div>
                       </form>
                     </details>
+                    <form action={createDoc}>
+                      <input type="hidden" name="spaceId" value={spaceId} />
+                      <input type="hidden" name="folderId" value={folder?.id ?? ""} />
+                      <button
+                        type="submit"
+                        className={button("secondary")}
+                        data-testid="new-doc-button"
+                      >
+                        <FileText className="h-4 w-4" aria-hidden />
+                        New doc
+                      </button>
+                    </form>
                     <form action={createBoard}>
                       <input type="hidden" name="spaceId" value={spaceId} />
                       <input type="hidden" name="folderId" value={folder?.id ?? ""} />
@@ -399,88 +415,117 @@ export default async function SpacePage({ params, searchParams }: Props) {
                   </h2>
                 )}
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-                  {boards.map((b) => (
-                    <Draggable key={b.id} item={{ kind: "scene", id: b.id }}>
-                      <div className="group relative flex flex-col rounded-xl border border-stone-200 bg-surface shadow-xs transition hover:border-stone-300 hover:shadow-md">
-                        <Link
-                          href={`/s/${b.id}`}
-                          className="block after:absolute after:inset-0"
-                          aria-label={b.title}
-                        >
-                          <div className="flex aspect-[16/10] items-center justify-center overflow-hidden rounded-t-xl border-b border-stone-100 bg-surface p-3">
-                            {b.thumbnailKey ? (
-                              // biome-ignore lint/performance/noImgElement: private, permission-checked image
-                              <img
-                                src={`/api/scenes/${b.id}/thumbnail?v=${b.version}`}
-                                alt=""
-                                className="board-thumb h-full w-full object-contain transition group-hover:scale-[1.02]"
-                                loading="lazy"
-                              />
-                            ) : (
-                              <span
-                                className="flex flex-col items-center gap-1.5 text-stone-300"
-                                aria-hidden
-                              >
-                                <LayoutDashboard className="h-8 w-8" strokeWidth={1.5} />
-                                <span className="text-xs text-stone-400">Empty board</span>
-                              </span>
+                  {boards.map((b) => {
+                    const isDoc = b.kind === "doc";
+                    const statusProp =
+                      typeof b.properties?.status === "string" && b.properties.status
+                        ? b.properties.status
+                        : null;
+                    const tagsProp = Array.isArray(b.properties?.tags)
+                      ? b.properties.tags.map(String).slice(0, 2)
+                      : [];
+                    return (
+                      <Draggable key={b.id} item={{ kind: "scene", id: b.id }}>
+                        <div className="group relative flex flex-col rounded-xl border border-stone-200 bg-surface shadow-xs transition hover:border-stone-300 hover:shadow-md">
+                          <Link
+                            href={isDoc ? `/d/${b.id}` : `/s/${b.id}`}
+                            className="block after:absolute after:inset-0"
+                            aria-label={b.title}
+                          >
+                            <div className="flex aspect-[16/10] items-center justify-center overflow-hidden rounded-t-xl border-b border-stone-100 bg-surface p-3">
+                              {isDoc ? (
+                                <span
+                                  className="flex flex-col items-center gap-2 text-brand/70"
+                                  aria-hidden
+                                >
+                                  <FileText className="h-9 w-9" strokeWidth={1.5} />
+                                  <span className="rounded-full bg-brand-soft px-2 py-0.5 text-[10px] font-semibold text-brand-strong uppercase">
+                                    {statusProp ?? "Doc"}
+                                  </span>
+                                  {tagsProp.length > 0 && (
+                                    <span className="max-w-[140px] truncate text-[10px] text-stone-400">
+                                      {tagsProp.map((t) => `#${t}`).join(" ")}
+                                    </span>
+                                  )}
+                                </span>
+                              ) : b.thumbnailKey ? (
+                                // biome-ignore lint/performance/noImgElement: private, permission-checked image
+                                <img
+                                  src={`/api/scenes/${b.id}/thumbnail?v=${b.version}`}
+                                  alt=""
+                                  className="board-thumb h-full w-full object-contain transition group-hover:scale-[1.02]"
+                                  loading="lazy"
+                                />
+                              ) : (
+                                <span
+                                  className="flex flex-col items-center gap-1.5 text-stone-300"
+                                  aria-hidden
+                                >
+                                  <LayoutDashboard className="h-8 w-8" strokeWidth={1.5} />
+                                  <span className="text-xs text-stone-400">Empty board</span>
+                                </span>
+                              )}
+                            </div>
+                          </Link>
+                          <div className="flex items-center gap-2 py-2.5 ps-3.5 pe-1.5">
+                            <div className="min-w-0 flex-1">
+                              <div className="truncate text-sm font-medium text-stone-900">
+                                {b.title}
+                              </div>
+                              <div className="text-xs text-stone-500">
+                                Edited {ago(b.updatedAt)}
+                              </div>
+                            </div>
+                            {editable && (
+                              <details className="relative z-10" data-menu>
+                                <summary className={menuTrigger} aria-label="Board actions">
+                                  {dots}
+                                </summary>
+                                <div className={cx(menuPanel, "bottom-10 mt-0 w-72")}>
+                                  <form action={renameBoard} className="flex gap-2 p-1.5">
+                                    <input type="hidden" name="sceneId" value={b.id} />
+                                    <input
+                                      name="title"
+                                      defaultValue={b.title}
+                                      required
+                                      maxLength={200}
+                                      aria-label="Board title"
+                                      className={inputClass}
+                                    />
+                                    <button type="submit" className={button("secondary")}>
+                                      <Pencil className="h-3.5 w-3.5" aria-hidden />
+                                      Rename
+                                    </button>
+                                  </form>
+                                  <div className="my-1 h-px bg-stone-100" />
+                                  {sharer && (
+                                    <ShareButton
+                                      target={{ kind: "scene", id: b.id }}
+                                      label="Share board"
+                                      icon={
+                                        <Share2 className="h-4 w-4 text-stone-500" aria-hidden />
+                                      }
+                                      className={menuItem}
+                                    />
+                                  )}
+                                  <form action={deleteBoard}>
+                                    <input type="hidden" name="sceneId" value={b.id} />
+                                    <ConfirmButton
+                                      message={`Delete board “${b.title}”?`}
+                                      className={menuDanger}
+                                    >
+                                      <Trash2 className="h-4 w-4" aria-hidden />
+                                      Delete board
+                                    </ConfirmButton>
+                                  </form>
+                                </div>
+                              </details>
                             )}
                           </div>
-                        </Link>
-                        <div className="flex items-center gap-2 py-2.5 ps-3.5 pe-1.5">
-                          <div className="min-w-0 flex-1">
-                            <div className="truncate text-sm font-medium text-stone-900">
-                              {b.title}
-                            </div>
-                            <div className="text-xs text-stone-500">Edited {ago(b.updatedAt)}</div>
-                          </div>
-                          {editable && (
-                            <details className="relative z-10" data-menu>
-                              <summary className={menuTrigger} aria-label="Board actions">
-                                {dots}
-                              </summary>
-                              <div className={cx(menuPanel, "bottom-10 mt-0 w-72")}>
-                                <form action={renameBoard} className="flex gap-2 p-1.5">
-                                  <input type="hidden" name="sceneId" value={b.id} />
-                                  <input
-                                    name="title"
-                                    defaultValue={b.title}
-                                    required
-                                    maxLength={200}
-                                    aria-label="Board title"
-                                    className={inputClass}
-                                  />
-                                  <button type="submit" className={button("secondary")}>
-                                    <Pencil className="h-3.5 w-3.5" aria-hidden />
-                                    Rename
-                                  </button>
-                                </form>
-                                <div className="my-1 h-px bg-stone-100" />
-                                {sharer && (
-                                  <ShareButton
-                                    target={{ kind: "scene", id: b.id }}
-                                    label="Share board"
-                                    icon={<Share2 className="h-4 w-4 text-stone-500" aria-hidden />}
-                                    className={menuItem}
-                                  />
-                                )}
-                                <form action={deleteBoard}>
-                                  <input type="hidden" name="sceneId" value={b.id} />
-                                  <ConfirmButton
-                                    message={`Delete board “${b.title}”?`}
-                                    className={menuDanger}
-                                  >
-                                    <Trash2 className="h-4 w-4" aria-hidden />
-                                    Delete board
-                                  </ConfirmButton>
-                                </form>
-                              </div>
-                            </details>
-                          )}
                         </div>
-                      </div>
-                    </Draggable>
-                  ))}
+                      </Draggable>
+                    );
+                  })}
                 </div>
               </section>
             )}
