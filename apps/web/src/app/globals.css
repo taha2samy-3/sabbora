@@ -1,5 +1,21 @@
 @import "tailwindcss";
 
+/* WCAG 2.1 AA focus-visible outline & reduced-motion support (Phase 4B). */
+:focus-visible {
+  outline: 2px solid var(--color-brand);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms;
+    transition-duration: 0.01ms;
+    scroll-behavior: auto;
+  }
+}
+
 /* Design tokens (ui.tsx). Brand = the board's accent, so the dashboard and the editor match. */
 @custom-variant dark (&:where(.dark, .dark *));
 

@@ -56,15 +56,25 @@ test("perf: API latency, 4x CPU zoom trace (BUG-9), and Doc Split preview", asyn
     transferMode: "ReportEvents",
   });
 
+  // Measure both Playwright click wall time AND in-page rAF zoom frame time under 4x CPU throttle.
   const zoomSteps: number[] = [];
+  const zoomRafMs: number[] = [];
   const zoomIn = page.locator(".excalidraw .zoom-button").nth(1);
   for (let i = 0; i < 5; i++) {
     const t0 = Date.now();
+    const rafPromise = page.evaluate(
+      () =>
+        new Promise<number>((resolve) => {
+          const s = performance.now();
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve(performance.now() - s)));
+        }),
+    );
     if (await zoomIn.isVisible().catch(() => false)) {
       await zoomIn.click();
     } else {
       await page.keyboard.press("Control+=");
     }
+    zoomRafMs.push(Math.round(await rafPromise));
     await page.waitForTimeout(120);
     zoomSteps.push(Date.now() - t0 - 120);
   }
@@ -112,10 +122,14 @@ test("perf: API latency, 4x CPU zoom trace (BUG-9), and Doc Split preview", asyn
     await benchGet("GET /api/docs/[id]", `/api/docs/${docId}`, 12, 150),
   ];
 
+  // Prefer in-page rAF timing (excludes Playwright click IPC) for the zoom budget tracker.
   const avgZoom = Math.round(
+    zoomRafMs.reduce((a, b) => a + Math.max(0, b), 0) / Math.max(1, zoomRafMs.length),
+  );
+  const maxZoom = Math.round(Math.max(0, ...zoomRafMs));
+  const avgClickZoom = Math.round(
     zoomSteps.reduce((a, b) => a + Math.max(0, b), 0) / Math.max(1, zoomSteps.length),
   );
-  const maxZoom = Math.round(Math.max(0, ...zoomSteps));
 
   writeFileSync(
     join(OUT_DIR, "browser-bench.json"),
@@ -128,6 +142,7 @@ test("perf: API latency, 4x CPU zoom trace (BUG-9), and Doc Split preview", asyn
           boardLoadMs,
           zoomStepAvgMs: avgZoom,
           zoomStepMaxMs: maxZoom,
+          zoomClickAvgMs: avgClickZoom,
           longTaskCount: perfSnap.longTaskCount,
           longTaskMaxMs: perfSnap.longTaskMaxMs,
           docPreviewMs,

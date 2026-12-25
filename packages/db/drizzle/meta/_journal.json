@@ -78,6 +78,13 @@
       "when": 1798232000000,
       "tag": "0010_notifications_and_bookmarks",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1798236000000,
+      "tag": "0011_workshop_and_embeds",
+      "breakpoints": true
     }
   ]
 }

@@ -22,6 +22,8 @@ export const ID_PREFIXES = {
   comment: "cmt",
   notification: "ntf",
   bookmark: "bmk",
+  embedLink: "emb",
+  workshopVote: "wsv",
 } as const;
 
 export type IdKind = keyof typeof ID_PREFIXES;

@@ -54,3 +54,4 @@ Decisions are never deleted. If a decision changes, we create a new ADR and mark
 | [0045](0045-docs-canvas-book-mode.md) | Unified Docs, Properties, Bases & Book Mode on `scenes` (CodeMirror 6 + HTML DOM + transclusion + Arabic search normalization) | Accepted | 2026-12-25 |
 | [0046](0046-perf-ci-flamegraph-sharding.md) | Bases, Dual-Layer Graph, Book Mode, 69 MCP tools, 4-shard Compose E2E, and CI Performance Flamegraph PR reporter | Accepted | 2026-12-25 |
 | [0047](0047-phase4a-perf-split-templates-notifications.md) | Phase 4A: `layoutGraph` typed-array optimization, Split View (`Doc \| Canvas`), Templates, Bookmarks, Foldable Headings & Mention Notifications (`0010`) | Accepted | 2026-12-25 |
+| [0048](0048-phase4b-workshop-embeds-offline-drawio-layers.md) | Phase 4B: Workshop, Embeds, Layers, `.drawio`, zero-dep PPTX Slides & Offline IndexedDB Queue (`0011`) | Accepted | 2026-12-25 |

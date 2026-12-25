@@ -7,8 +7,12 @@ const headers = Object.entries(frameHeaders(teamsEnabled));
 
 export function proxy(req: NextRequest) {
   const res = NextResponse.next();
-  // stored files set their own strict CSP; never replace it
+  // stored files and tokenized /embed/* viewers set their own strict CSP; never replace it
   if (/^\/api\/scenes\/[^/]+\/files\//.test(req.nextUrl.pathname)) return res;
+  if (/^\/embed\//.test(req.nextUrl.pathname)) {
+    res.headers.set("Content-Security-Policy", "frame-ancestors *");
+    return res;
+  }
   for (const [k, v] of headers) res.headers.set(k, v);
   return res;
 }
