@@ -303,7 +303,7 @@ export function Tip({
       <span
         role="tooltip"
         className={cx(
-          "pointer-events-none invisible absolute top-full z-50 mt-2 rounded-md border border-stone-700 bg-stone-900 px-2 py-1 text-xs font-medium whitespace-nowrap text-white opacity-0 shadow-lg transition-opacity duration-75",
+          "pointer-events-none invisible absolute top-full z-50 mt-2 rounded-md border border-stone-800 bg-stone-900 px-2 py-1 text-xs font-medium whitespace-nowrap text-stone-50 opacity-0 shadow-lg transition-opacity duration-75",
           "group-focus-within/tip:visible group-focus-within/tip:opacity-100 group-hover/tip:visible group-hover/tip:opacity-100",
           pos,
         )}
