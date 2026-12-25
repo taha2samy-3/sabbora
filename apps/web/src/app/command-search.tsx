@@ -2,10 +2,16 @@
 // Global command palette search (Cmd/Ctrl+K) across boards, text, Markdown, notes, and comments.
 // Uses /api/search (keyset-paginated with full access checks and Arabic + English support).
 import {
+  CalendarDays,
+  FilePlus2,
   FileText,
+  GraduationCap,
   LayoutDashboard,
   Loader2,
   MessageSquare,
+  Moon,
+  Network,
+  Plus,
   Search,
   StickyNote,
   Type,
@@ -86,9 +92,109 @@ export function CommandSearch({ compact = false, currentSceneId, onJumpSameBoard
     return () => cancelAnimationFrame(id);
   }, [open]);
 
-  // Debounced search fetch
+  const isCommandMode = query.trimStart().startsWith(">");
+  const cmdQuery = isCommandMode ? query.trimStart().slice(1).trim().toLowerCase() : "";
+
+  const commands = [
+    {
+      id: "daily",
+      label: "Open today's daily note",
+      detail: "Creates YYYY-MM-DD inside Daily/",
+      Icon: CalendarDays,
+      run: async () => {
+        const res = await fetch("/api/docs/daily", { method: "POST" });
+        if (res.ok) {
+          const data = (await res.json()) as { id: string };
+          router.push(`/d/${data.id}`);
+        }
+      },
+    },
+    {
+      id: "new-board",
+      label: "New board",
+      detail: "Create a blank whiteboard",
+      Icon: Plus,
+      run: async () => {
+        const m = /^\/spaces\/(spc_[0-9a-z]+)/.exec(window.location.pathname);
+        if (!m?.[1]) {
+          router.push("/");
+          return;
+        }
+        const res = await fetch("/api/scenes", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ spaceId: m[1] }),
+        });
+        if (res.ok) router.push(`/s/${((await res.json()) as { id: string }).id}`);
+      },
+    },
+    {
+      id: "new-doc",
+      label: "New doc",
+      detail: "Create a blank Markdown document",
+      Icon: FilePlus2,
+      run: async () => {
+        const m = /^\/spaces\/(spc_[0-9a-z]+)/.exec(window.location.pathname);
+        if (!m?.[1]) {
+          router.push("/");
+          return;
+        }
+        const res = await fetch("/api/docs", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ spaceId: m[1], template: "blank" }),
+        });
+        if (res.ok) router.push(`/d/${((await res.json()) as { id: string }).id}`);
+      },
+    },
+    {
+      id: "graph",
+      label: "Open Knowledge Graph",
+      detail: "Global view of connected docs & boards",
+      Icon: Network,
+      run: async () => router.push("/graph"),
+    },
+    {
+      id: "pdfs",
+      label: "Open PDFs library",
+      detail: "Annotated PDF++ documents",
+      Icon: FileText,
+      run: async () => router.push("/pdfs"),
+    },
+    {
+      id: "review",
+      label: "Open Spaced Repetition Review",
+      detail: "Daily SM-2 flashcards",
+      Icon: GraduationCap,
+      run: async () => router.push("/review"),
+    },
+    {
+      id: "theme",
+      label: "Toggle light / dark theme",
+      detail: "Switch color scheme immediately",
+      Icon: Moon,
+      run: async () => {
+        const nextDark = !document.documentElement.classList.contains("dark");
+        document.documentElement.classList.toggle("dark", nextDark);
+        localStorage.setItem("sabbora:theme", nextDark ? "dark" : "light");
+      },
+    },
+  ].filter(
+    (c) =>
+      !cmdQuery ||
+      c.label.toLowerCase().includes(cmdQuery) ||
+      c.detail.toLowerCase().includes(cmdQuery),
+  );
+
+  // Debounced search fetch (skipped in > command mode)
   useEffect(() => {
-    if (!open) return;
+    if (!open || isCommandMode) {
+      if (isCommandMode) {
+        setLoading(false);
+        setError(null);
+      }
+      return;
+    }
     const current = ++reqId.current;
     const timer = setTimeout(
       async () => {
@@ -116,7 +222,7 @@ export function CommandSearch({ compact = false, currentSceneId, onJumpSameBoard
       query.trim() ? 180 : 0,
     );
     return () => clearTimeout(timer);
-  }, [open, query, filter]);
+  }, [open, query, filter, isCommandMode]);
 
   const navigate = useCallback(
     (hit: SearchHit) => {
@@ -136,6 +242,24 @@ export function CommandSearch({ compact = false, currentSceneId, onJumpSameBoard
     if (e.key === "Escape") {
       e.preventDefault();
       setOpen(false);
+      return;
+    }
+    if (isCommandMode) {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        setActive((i) => (commands.length ? (i + 1) % commands.length : 0));
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        setActive((i) => (commands.length ? (i - 1 + commands.length) % commands.length : 0));
+        return;
+      }
+      if (e.key === "Enter" && commands[active]) {
+        e.preventDefault();
+        setOpen(false);
+        void commands[active].run();
+      }
       return;
     }
     if (e.key === "ArrowDown") {
@@ -218,7 +342,7 @@ export function CommandSearch({ compact = false, currentSceneId, onJumpSameBoard
                   data-testid="global-search-input"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Search boards, Markdown, notes, comments…"
+                  placeholder="Search or type > for commands…"
                   className="min-w-0 flex-1 bg-transparent text-sm text-stone-900 outline-none placeholder:text-stone-400"
                 />
                 {loading && (
@@ -244,103 +368,157 @@ export function CommandSearch({ compact = false, currentSceneId, onJumpSameBoard
                 </button>
               </div>
 
-              <div className="flex flex-wrap gap-1 border-b border-stone-100 px-3 py-2">
-                {FILTERS.map((f) => (
-                  <button
-                    key={f.value}
-                    type="button"
-                    onClick={() => setFilter(f.value)}
-                    aria-pressed={filter === f.value}
-                    className={cx(
-                      "cursor-pointer rounded-full px-2.5 py-0.5 text-[11px] font-medium transition-colors",
-                      filter === f.value
-                        ? "bg-brand-soft text-brand-strong"
-                        : "text-stone-600 hover:bg-stone-100",
-                    )}
-                  >
-                    {f.label}
-                  </button>
-                ))}
-              </div>
+              {!isCommandMode && (
+                <div className="flex flex-wrap gap-1 border-b border-stone-100 px-3 py-2">
+                  {FILTERS.map((f) => (
+                    <button
+                      key={f.value}
+                      type="button"
+                      onClick={() => setFilter(f.value)}
+                      aria-pressed={filter === f.value}
+                      className={cx(
+                        "cursor-pointer rounded-full px-2.5 py-0.5 text-[11px] font-medium transition-colors",
+                        filter === f.value
+                          ? "bg-brand-soft text-brand-strong"
+                          : "text-stone-600 hover:bg-stone-100",
+                      )}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+              )}
 
               <div className="min-h-0 flex-1 overflow-y-auto p-2" role="listbox">
-                {error && (
-                  <p className="px-2 py-6 text-center text-xs text-red-600" role="alert">
-                    {error}
-                  </p>
-                )}
-                {!error && !loading && results.length === 0 && (
-                  <p className="px-2 py-8 text-center text-xs text-stone-500">
-                    {query.trim()
-                      ? `No accessible matches for "${query.trim()}".`
-                      : "Type to search across your boards, notes, and comments."}
-                  </p>
-                )}
-                {!error && results.length > 0 && (
-                  <div className="flex flex-col gap-0.5">
-                    {!query.trim() && (
+                {isCommandMode ? (
+                  commands.length === 0 ? (
+                    <p className="px-2 py-8 text-center text-xs text-stone-500">
+                      No matching commands.
+                    </p>
+                  ) : (
+                    <div className="flex flex-col gap-0.5">
                       <p className="px-2.5 pt-1 pb-1 text-[10px] font-semibold tracking-wide text-stone-400 uppercase">
-                        Recent boards
+                        Commands
                       </p>
-                    )}
-                    {results.map((hit, idx) => {
-                      const meta = KIND_META[hit.kind];
-                      const Icon = meta.Icon;
-                      const selected = idx === active;
-                      return (
-                        <button
-                          key={`${hit.board_id}|${hit.kind}|${hit.element_id ?? ""}|${hit.url}|${hit.snippet}`}
-                          type="button"
-                          role="option"
-                          aria-selected={selected}
-                          onMouseEnter={() => setActive(idx)}
-                          onClick={() => navigate(hit)}
-                          data-testid="global-search-result"
-                          className={cx(
-                            "flex w-full cursor-pointer items-start gap-2.5 rounded-lg px-2.5 py-2 text-start transition-colors",
-                            selected ? "bg-brand-soft/70" : "hover:bg-stone-50",
-                          )}
-                        >
-                          <Icon
+                      {commands.map((cmd, idx) => {
+                        const selected = idx === active;
+                        return (
+                          <button
+                            key={cmd.id}
+                            type="button"
+                            role="option"
+                            aria-selected={selected}
+                            data-testid={`palette-cmd-${cmd.id}`}
+                            onMouseEnter={() => setActive(idx)}
+                            onClick={() => {
+                              setOpen(false);
+                              void cmd.run();
+                            }}
                             className={cx(
-                              "mt-0.5 h-4 w-4 shrink-0",
-                              selected ? "text-brand-strong" : "text-stone-400",
+                              "flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-start transition-colors",
+                              selected ? "bg-brand-soft/70" : "hover:bg-stone-50",
                             )}
-                            aria-hidden
-                          />
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-2">
-                              <span
-                                dir="auto"
-                                className="truncate text-sm font-medium text-stone-900"
-                              >
-                                {hit.board_title}
-                              </span>
-                              <span className="shrink-0 rounded bg-stone-100 px-1.5 py-0.5 text-[10px] font-medium text-stone-600">
-                                {meta.label}
-                              </span>
+                          >
+                            <cmd.Icon
+                              className={cx(
+                                "h-4 w-4 shrink-0",
+                                selected ? "text-brand-strong" : "text-stone-500",
+                              )}
+                              aria-hidden
+                            />
+                            <div className="min-w-0 flex-1">
+                              <div className="text-sm font-medium text-stone-900">{cmd.label}</div>
+                              <div className="text-xs text-stone-500">{cmd.detail}</div>
                             </div>
-                            {hit.snippet && (
-                              <p dir="auto" className="mt-0.5 line-clamp-2 text-xs text-stone-500">
-                                {hit.snippet}
-                              </p>
-                            )}
-                          </div>
-                        </button>
-                      );
-                    })}
-                    {truncated && (
-                      <p className="px-2.5 py-1.5 text-[11px] text-stone-400">
-                        More matches exist — try narrowing your query or picking a filter.
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )
+                ) : (
+                  <>
+                    {error && (
+                      <p className="px-2 py-6 text-center text-xs text-red-600" role="alert">
+                        {error}
                       </p>
                     )}
-                  </div>
+                    {!error && !loading && results.length === 0 && (
+                      <p className="px-2 py-8 text-center text-xs text-stone-500">
+                        {query.trim()
+                          ? `No accessible matches for "${query.trim()}".`
+                          : "Type to search across your boards, notes, and comments."}
+                      </p>
+                    )}
+                    {!error && results.length > 0 && (
+                      <div className="flex flex-col gap-0.5">
+                        {!query.trim() && (
+                          <p className="px-2.5 pt-1 pb-1 text-[10px] font-semibold tracking-wide text-stone-400 uppercase">
+                            Recent boards
+                          </p>
+                        )}
+                        {results.map((hit, idx) => {
+                          const meta = KIND_META[hit.kind];
+                          const Icon = meta.Icon;
+                          const selected = idx === active;
+                          return (
+                            <button
+                              key={`${hit.board_id}|${hit.kind}|${hit.element_id ?? ""}|${hit.url}|${hit.snippet}`}
+                              type="button"
+                              role="option"
+                              aria-selected={selected}
+                              onMouseEnter={() => setActive(idx)}
+                              onClick={() => navigate(hit)}
+                              data-testid="global-search-result"
+                              className={cx(
+                                "flex w-full cursor-pointer items-start gap-2.5 rounded-lg px-2.5 py-2 text-start transition-colors",
+                                selected ? "bg-brand-soft/70" : "hover:bg-stone-50",
+                              )}
+                            >
+                              <Icon
+                                className={cx(
+                                  "mt-0.5 h-4 w-4 shrink-0",
+                                  selected ? "text-brand-strong" : "text-stone-400",
+                                )}
+                                aria-hidden
+                              />
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-2">
+                                  <span
+                                    dir="auto"
+                                    className="truncate text-sm font-medium text-stone-900"
+                                  >
+                                    {hit.board_title}
+                                  </span>
+                                  <span className="shrink-0 rounded bg-stone-100 px-1.5 py-0.5 text-[10px] font-medium text-stone-600">
+                                    {meta.label}
+                                  </span>
+                                </div>
+                                {hit.snippet && (
+                                  <p
+                                    dir="auto"
+                                    className="mt-0.5 line-clamp-2 text-xs text-stone-500"
+                                  >
+                                    {hit.snippet}
+                                  </p>
+                                )}
+                              </div>
+                            </button>
+                          );
+                        })}
+                        {truncated && (
+                          <p className="px-2.5 py-1.5 text-[11px] text-stone-400">
+                            More matches exist — try narrowing your query or picking a filter.
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </>
                 )}
               </div>
 
               <div className="flex items-center justify-between border-t border-stone-100 px-3 py-1.5 text-[10px] text-stone-400">
-                <span>↑↓ navigate · Enter open · Esc close</span>
-                <span>Arabic &amp; English</span>
+                <span>↑↓ navigate · Enter open · &gt; commands</span>
+                <span>tag: status: kind:doc</span>
               </div>
             </div>
           </div>,

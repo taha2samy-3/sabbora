@@ -27,6 +27,7 @@ import { CommandSearch } from "../../command-search.tsx";
 import { LocalGraphWidget } from "../../s/[sceneId]/local-graph.tsx";
 import { ShareButton } from "../../share/share-dialog.tsx";
 import { button, cx, iconButton, inputClass, selectSmClass, Tip } from "../../ui.tsx";
+import { DocLinksWidget } from "./doc-links-widget.tsx";
 import { DocPreview } from "./doc-preview.tsx";
 import { SmartRelatedWidget } from "./related-widget.tsx";
 
@@ -80,6 +81,11 @@ export function DocEditor({
   const [properties, setProperties] = useState<Record<string, unknown>>(initialProperties);
   const [tagsDraft, setTagsDraft] = useState(
     Array.isArray(initialProperties.tags) ? initialProperties.tags.map(String).join(", ") : "",
+  );
+  const [aliasesDraft, setAliasesDraft] = useState(
+    Array.isArray(initialProperties.aliases)
+      ? initialProperties.aliases.map(String).join(", ")
+      : "",
   );
   const [mode, setMode] = useState<ViewMode>(canEdit ? "split" : "read");
   const [showProps, setShowProps] = useState(true);
@@ -361,6 +367,24 @@ export function DocEditor({
               className={cx(inputClass, "h-7 w-48 px-2 text-xs")}
             />
           </label>
+          <label className="inline-flex items-center gap-1.5">
+            <span className="font-medium text-stone-500">Aliases</span>
+            <input
+              disabled={!canEdit}
+              data-testid="doc-aliases-input"
+              value={aliasesDraft}
+              placeholder="BFF, الوسيط"
+              onChange={(e) => {
+                setAliasesDraft(e.target.value);
+                const arr = e.target.value
+                  .split(",")
+                  .map((s) => s.trim())
+                  .filter(Boolean);
+                updateProp("aliases", arr.length ? arr : undefined);
+              }}
+              className={cx(inputClass, "h-7 w-40 px-2 text-xs")}
+            />
+          </label>
           <fieldset
             className="ms-auto inline-flex items-center gap-1.5 border-0 p-0"
             aria-label="Text direction"
@@ -461,6 +485,7 @@ export function DocEditor({
                 </li>
               ))}
             </ul>
+            <DocLinksWidget sceneId={sceneId} />
             <LocalGraphWidget sceneId={sceneId} />
             <SmartRelatedWidget sceneId={sceneId} />
           </aside>

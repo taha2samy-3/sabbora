@@ -3,7 +3,7 @@
 import { type DbLike, schema } from "@sabbora/db";
 import type { Person } from "@sabbora/db/access";
 import { batchSceneAccess } from "@sabbora/db/access";
-import { and, desc, eq, ilike, isNull, ne } from "drizzle-orm";
+import { and, desc, eq, ilike, isNull, ne, or, sql } from "drizzle-orm";
 import { getEnv } from "./env.ts";
 
 export type LinkTarget = { kind: "board" | "person"; id: string; label: string; detail: string };
@@ -29,7 +29,15 @@ export async function searchBoards(
     .from(schema.scenes)
     .innerJoin(schema.spaces, eq(schema.spaces.id, schema.scenes.spaceId))
     .where(
-      and(isNull(schema.scenes.deletedAt), q ? ilike(schema.scenes.title, likeOf(q)) : undefined),
+      and(
+        isNull(schema.scenes.deletedAt),
+        q
+          ? or(
+              ilike(schema.scenes.title, likeOf(q)),
+              sql`coalesce(${schema.scenes.properties}->>'aliases', '') ILIKE ${likeOf(q)}`,
+            )
+          : undefined,
+      ),
     )
     .orderBy(desc(schema.scenes.updatedAt))
     .limit(Math.max(CANDIDATES, shown * 3));

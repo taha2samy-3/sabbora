@@ -2,7 +2,7 @@
 // Compact Backlinks & Outgoing Links section inside Excalidraw's Search sidebar tab (no tab bloat).
 // Uses the same slot-portal MutationObserver pattern as LibrarySearch.
 import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
-import { ArrowDownLeft, ArrowUpRight, Link2, RefreshCw } from "lucide-react";
+import { AlertTriangle, ArrowDownLeft, ArrowUpRight, Link2, RefreshCw } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
@@ -65,6 +65,7 @@ export function BacklinksPanel({ api, sceneId, open }: Props) {
   const slot = useSearchSlot(open);
   const [backlinks, setBacklinks] = useState<Backlink[]>([]);
   const [outgoing, setOutgoing] = useState<OutgoingLink[]>([]);
+  const [broken, setBroken] = useState<{ target_id: string }[]>([]);
   const [loading, setLoading] = useState(false);
   const [loaded, setLoaded] = useState(false);
 
@@ -73,9 +74,14 @@ export function BacklinksPanel({ api, sceneId, open }: Props) {
     try {
       const res = await fetch(`/api/scenes/${sceneId}/links`, { cache: "no-store" });
       if (!res.ok) return;
-      const data = (await res.json()) as { backlinks: Backlink[]; outgoing: OutgoingLink[] };
+      const data = (await res.json()) as {
+        backlinks: Backlink[];
+        outgoing: OutgoingLink[];
+        broken?: { target_id: string }[];
+      };
       setBacklinks(data.backlinks ?? []);
       setOutgoing(data.outgoing ?? []);
+      setBroken(data.broken ?? []);
       setLoaded(true);
     } finally {
       setLoading(false);
@@ -92,6 +98,7 @@ export function BacklinksPanel({ api, sceneId, open }: Props) {
     <section
       aria-label="Board links and backlinks"
       data-testid="backlinks-panel"
+      data-preview-root
       className="mt-3 border-t border-[var(--default-border-color)] pt-3 text-xs text-[var(--color-on-surface)]"
     >
       <div className="mb-2 flex items-center justify-between px-1">
@@ -113,7 +120,7 @@ export function BacklinksPanel({ api, sceneId, open }: Props) {
 
       {loading && !loaded ? (
         <p className="px-1 py-2 opacity-60">Loading links…</p>
-      ) : backlinks.length === 0 && outgoing.length === 0 ? (
+      ) : backlinks.length === 0 && outgoing.length === 0 && broken.length === 0 ? (
         <p className="px-1 py-2 opacity-60">
           No cross-board links yet. Use <code>[[board]]</code> in Markdown or notes.
         </p>
@@ -172,6 +179,24 @@ export function BacklinksPanel({ api, sceneId, open }: Props) {
                         Source
                       </button>
                     )}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {broken.length > 0 && (
+            <div>
+              <div className="mb-1 flex items-center gap-1 px-1 text-[10px] font-semibold tracking-wide text-red-600 uppercase">
+                <AlertTriangle className="h-3 w-3" aria-hidden />
+                Broken links ({broken.length})
+              </div>
+              <ul className="flex flex-col gap-1">
+                {broken.map((br) => (
+                  <li
+                    key={br.target_id}
+                    className="truncate rounded bg-red-50 px-2 py-1 font-mono text-[10px] text-red-700"
+                  >
+                    {br.target_id}
                   </li>
                 ))}
               </ul>

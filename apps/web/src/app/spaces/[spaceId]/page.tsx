@@ -41,6 +41,7 @@ import { BookmarksStrip } from "./bookmarks-strip.tsx";
 import { CardMetaEditor } from "./card-meta-editor.tsx";
 import { FolderSettingsButton } from "./folder-settings.tsx";
 import { NewItemMenu } from "./new-item-menu.tsx";
+import { SaveTemplateButton } from "./save-template-button.tsx";
 import { SharedWithBadge, type ShareEntry } from "./shared-badge.tsx";
 import { TrashView } from "./trash-view.tsx";
 
@@ -737,6 +738,9 @@ export default async function SpacePage({ params, searchParams }: Props) {
                                     initialTags={tagsProp}
                                   />
                                   <div className="my-1 h-px bg-stone-100" />
+                                  {!isDoc && (
+                                    <SaveTemplateButton sceneId={b.id} defaultName={b.title} />
+                                  )}
                                   {sharer && (
                                     <ShareButton
                                       target={{ kind: "scene", id: b.id }}

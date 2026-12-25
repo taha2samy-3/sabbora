@@ -232,6 +232,7 @@ export function DocPreview({
       dir={dir === "auto" ? undefined : dir}
       onClick={onClick}
       data-testid="doc-preview"
+      data-preview-root
       className="note-md sab-doc-prose mx-auto w-full max-w-[78ch] px-6 py-8 text-[15px] leading-relaxed text-stone-800"
     >
       {headingCount >= 2 && (
