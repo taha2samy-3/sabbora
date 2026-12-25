@@ -207,6 +207,9 @@ export type FolderStyleDefaults = {
   naming?: string;
 };
 
+export type CollectionViewMode = "grid" | "book" | "table" | "cards" | "kanban";
+export type SceneKind = "board" | "doc";
+
 /** Folders inside a space. Nested via parentId. */
 export const collections = pgTable(
   "collections",
@@ -219,6 +222,7 @@ export const collections = pgTable(
     name: text("name").notNull(),
     rulesMd: text("rules_md"),
     styleDefaults: jsonb("style_defaults").$type<FolderStyleDefaults>().notNull().default({}),
+    viewMode: text("view_mode").$type<CollectionViewMode>().notNull().default("grid"),
     createdBy: text("created_by").references(() => users.id, { onDelete: "set null" }),
     createdAt: createdAt(),
     deletedAt: ts("deleted_at"),
@@ -235,7 +239,7 @@ export type SceneData = {
   tombstones?: { id: string; version: number; versionNonce: number; at: number }[];
 };
 
-/** A board. `version` gives optimistic concurrency until realtime arrives (Phase 2). */
+/** A board or Markdown doc (ADR 0045). `version` gives optimistic concurrency. */
 export const scenes = pgTable(
   "scenes",
   {
@@ -244,7 +248,11 @@ export const scenes = pgTable(
       .notNull()
       .references(() => spaces.id, { onDelete: "cascade" }),
     collectionId: text("collection_id").references(() => collections.id, { onDelete: "set null" }),
+    kind: text("kind").$type<SceneKind>().notNull().default("board"),
     title: text("title").notNull(),
+    docMd: text("doc_md"),
+    sortOrder: integer("sort_order").notNull().default(0),
+    properties: jsonb("properties").$type<Record<string, unknown>>().notNull().default({}),
     data: jsonb("data").$type<SceneData>().notNull().default({ elements: [], appState: {} }),
     version: integer("version").notNull().default(1),
     thumbnailKey: text("thumbnail_key"),
@@ -509,7 +517,9 @@ export const sceneSearchIndex = pgTable(
       .references(() => scenes.id, { onDelete: "cascade" }),
     itemKey: text("item_key").notNull(),
     elementId: text("element_id"),
-    sourceKind: text("source_kind").$type<"title" | "text" | "markdown" | "note">().notNull(),
+    sourceKind: text("source_kind")
+      .$type<"title" | "text" | "markdown" | "note" | "doc">()
+      .notNull(),
     content: text("content").notNull(),
     updatedAt: ts("updated_at").notNull().defaultNow(),
   },

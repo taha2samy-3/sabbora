@@ -59,6 +59,38 @@ export async function createBoard(form: FormData) {
   redirect(`/s/${id}`);
 }
 
+export async function createDoc(form: FormData) {
+  const { spaceId, folderId } = z
+    .object({ spaceId: z.string(), folderId: optionalId })
+    .parse(Object.fromEntries(form));
+  const user = await editorOf(spaceId, folderId);
+  const db = getDb();
+  if (folderId && !(await collectionInSpace(db, folderId, spaceId))) notFound();
+  const id = newId("scene");
+  await db.insert(schema.scenes).values({
+    id,
+    spaceId,
+    collectionId: folderId,
+    kind: "doc",
+    title: "Untitled doc",
+    docMd:
+      "# Untitled doc\n\nStart writing here. Type `/` for headings, callouts, Mermaid, PlantUML, or board embeds.\n",
+    properties: { status: "draft", tags: [] },
+    createdBy: user.id,
+    updatedBy: user.id,
+  });
+  await audit(db, {
+    actorType: "user",
+    actorId: user.id,
+    action: "scene.created",
+    targetType: "scene",
+    targetId: id,
+    ip: clientIp(await headers()),
+    metadata: { kind: "doc" },
+  });
+  redirect(`/d/${id}`);
+}
+
 export async function createFolder(form: FormData) {
   const input = z
     .object({ spaceId: z.string(), parentId: optionalId, name })

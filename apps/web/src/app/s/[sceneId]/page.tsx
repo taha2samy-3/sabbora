@@ -2,7 +2,7 @@ import { schema } from "@sabbora/db";
 import { canGrant } from "@sabbora/shared";
 import { eq } from "drizzle-orm";
 import type { Metadata } from "next";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { collectionInSpace, folderRoleFor, sceneForUser } from "../../../lib/access.ts";
 import { getDb } from "../../../lib/db.ts";
 import { referencedFileIds } from "../../../lib/scene-data.ts";
@@ -31,6 +31,7 @@ export default async function BoardPage({ params, searchParams }: Props) {
   const access = await sceneForUser(getDb(), user, sceneId);
   if (!access) notFound();
   const { scene, role } = access;
+  if (scene.kind === "doc") redirect(`/d/${scene.id}`);
   const db = getDb();
 
   // where the board lives, for the breadcrumb: only the part this person may open

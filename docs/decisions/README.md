@@ -51,3 +51,4 @@ Decisions are never deleted. If a decision changes, we create a new ADR and mark
 | [0042](0042-ai-workspace-delta-saves-cad.md) | AI workspace (recorded after the fact for PR #3/#4): folders and rules, delta saves, CAD tools, checkpoints, search, SVG, AI queue, realtime catch-up | Accepted | 2026-12-21 |
 | [0043](0043-comments-and-presentation.md) | Board comments (threads, replies, mentions, resolve, live) and presentation from frames; MCP tools for both | Accepted | 2026-12-22 |
 | [0044](0044-phase-a-ui-perf-followme.md) | Phase A UIs (Cmd+K search, backlinks, history, trash, scoped tokens, folder rules), bitmap proxy cache (BUG-9/10), and Follow Me sync | Accepted | 2026-12-25 |
+| [0045](0045-docs-canvas-book-mode.md) | Unified Docs, Properties, Bases & Book Mode on `scenes` (CodeMirror 6 + HTML DOM + transclusion + Arabic search normalization) | Accepted | 2026-12-25 |

@@ -28,7 +28,38 @@ type Props = {
   /** stores a pasted or dropped image on the board and returns its path; without it images
    *  are not accepted (ADR 0038) */
   uploadImage?: (file: File) => Promise<string>;
+  /** enable Notion/Obsidian-style `/` slash command menu (used in full Doc mode) */
+  slashCommands?: boolean;
+  /** let the editor fill its container height instead of capping at 60vh */
+  fullHeight?: boolean;
 };
+
+const SLASH_ITEMS = [
+  { label: "/h2", detail: "Heading 2", apply: "## " },
+  { label: "/h3", detail: "Heading 3", apply: "### " },
+  { label: "/note", detail: "Note callout", apply: "> [!NOTE]\n> " },
+  { label: "/tip", detail: "Tip callout", apply: "> [!TIP]\n> " },
+  { label: "/warning", detail: "Warning callout", apply: "> [!WARNING]\n> " },
+  {
+    label: "/mermaid",
+    detail: "Mermaid diagram",
+    apply:
+      "```mermaid\nsequenceDiagram\n  Client->>Server: Request\n  Server-->>Client: Response\n```\n",
+  },
+  {
+    label: "/plantuml",
+    detail: "PlantUML diagram",
+    apply: "```plantuml\n@startuml\nAlice -> Bob: Hello\n@enduml\n```\n",
+  },
+  { label: "/math", detail: "Math equation", apply: "$$\nE = mc^2\n$$\n" },
+  {
+    label: "/table",
+    detail: "GFM table",
+    apply: "| Column 1 | Column 2 |\n| --- | --- |\n| Value 1 | Value 2 |\n",
+  },
+  { label: "/code", detail: "Code block", apply: "```ts\n\n```\n" },
+  { label: "/embed", detail: "Embed board (![[board:...]])", apply: "![[board:scn_]]" },
+];
 
 const theme = EditorView.theme({
   "&": { fontSize: "13px", maxHeight: "60vh" },
@@ -50,11 +81,13 @@ export function MarkdownEditor({
   minRows = 6,
   complete,
   uploadImage,
+  slashCommands = false,
+  fullHeight = false,
 }: Props) {
   const host = useRef<HTMLDivElement>(null);
-  const handlers = useRef({ onChange, onDone, onBlur, complete, uploadImage });
-  handlers.current = { onChange, onDone, onBlur, complete, uploadImage };
-  const initial = useRef({ value, select });
+  const handlers = useRef({ onChange, onDone, onBlur, complete, uploadImage, slashCommands });
+  handlers.current = { onChange, onDone, onBlur, complete, uploadImage, slashCommands };
+  const initial = useRef({ value, select, fullHeight });
 
   useEffect(() => {
     const el = host.current;
@@ -84,7 +117,28 @@ export function MarkdownEditor({
         })),
       };
     };
-    /** pasted/dropped images: a placeholder at once, the Markdown link when the upload is done */
+    const slash = (ctx: CompletionContext) => {
+      if (!handlers.current.slashCommands) return null;
+      const line = ctx.state.doc.lineAt(ctx.pos);
+      const before = line.text.slice(0, ctx.pos - line.from);
+      const m = /(?:^|\s)(\/[a-z0-9]*)$/i.exec(before);
+      if (!m) return null;
+      const token = m[1] as string;
+      const from = ctx.pos - token.length;
+      const matches = SLASH_ITEMS.filter((it) =>
+        it.label.toLowerCase().startsWith(token.toLowerCase()),
+      );
+      if (!matches.length) return null;
+      return {
+        from,
+        options: matches.map((it) => ({
+          label: it.label,
+          detail: it.detail,
+          type: "keyword",
+          apply: it.apply,
+        })),
+      };
+    };
     const insertImages = (v: EditorView, list: FileList | undefined, at: number, e: Event) => {
       const upload = handlers.current.uploadImage;
       const files = Array.from(list ?? []).filter((f) => f.type.startsWith("image/"));
@@ -129,7 +183,7 @@ export function MarkdownEditor({
             ]),
           ),
           history(),
-          autocompletion({ override: [links], activateOnTyping: true, icons: false }),
+          autocompletion({ override: [links, slash], activateOnTyping: true, icons: false }),
           keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
           // no auto-continued lists: Enter inserts exactly a new line
           markdown({ base: markdownLanguage, codeLanguages: languages, addKeymap: false }),
@@ -158,7 +212,18 @@ export function MarkdownEditor({
               return insertImages(v, e.dataTransfer?.files, at, e);
             },
           }),
-          theme,
+          initial.current.fullHeight
+            ? EditorView.theme({
+                "&": { fontSize: "14px", height: "100%" },
+                "&.cm-focused": { outline: "none" },
+                ".cm-scroller": {
+                  fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+                  lineHeight: "1.65",
+                },
+                ".cm-content": { padding: "16px 0" },
+                ".cm-line": { padding: "0 20px" },
+              })
+            : theme,
         ],
       }),
     });
