@@ -57,6 +57,8 @@ test("docs foundation: create doc, edit Arabic/properties, embed board, graph, b
 
   // Create a Doc from the ADR template and confirm properties are populated
   await page.getByTestId("templates-menu").click();
+  await page.getByTestId("open-templates-modal").click();
+  await page.getByTestId("templates-tab-doc").click();
   await page.getByTestId("template-adr").click();
   await page.waitForURL(/\/d\/scn_/);
   await expect(page.getByTestId("doc-properties-bar")).toBeVisible();
