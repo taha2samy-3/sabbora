@@ -15,6 +15,7 @@ import {
   CloudCheck,
   Eye,
   History,
+  Layers,
   Loader2,
   MessageCircle,
   MonitorPlay,
@@ -23,6 +24,7 @@ import {
   Radio,
   Share2,
   StickyNote,
+  Timer,
   TriangleAlert,
   X,
 } from "lucide-react";
@@ -31,6 +33,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { boardLink, parseBoardLink } from "../../../lib/board-links.ts";
+import { enqueueSave, flushQueuedSaves } from "../../../lib/offline-queue.ts";
 import { useTheme } from "../../../lib/theme.ts";
 import { BookmarkButton } from "../../bookmark-button.tsx";
 import { CommandSearch } from "../../command-search.tsx";
@@ -41,7 +44,9 @@ import { BacklinksPanel } from "./backlinks-panel.tsx";
 import { goToElement } from "./board-links.ts";
 import { CommentsPanel } from "./comments/comments-panel.tsx";
 import { ConnectionPoints } from "./connection-points.tsx";
+import { BoardActionsMenu } from "./embed-popover.tsx";
 import { HistoryPanel } from "./history/history-panel.tsx";
+import { LayersPanel } from "./layers-panel.tsx";
 import { useLive } from "./live.ts";
 import { MarkdownBlocks } from "./markdown/markdown-blocks.tsx";
 import { Minimap } from "./minimap.tsx";
@@ -50,6 +55,7 @@ import { PresentationPanel } from "./presentation/presentation-panel.tsx";
 import { smoothZoom } from "./smooth-zoom.ts";
 import { SplitDocPane } from "./split-doc-pane.tsx";
 import { StickyNotes } from "./sticky-notes.tsx";
+import { WorkshopPanel } from "./workshop-panel.tsx";
 
 // fonts are served by us, never from a CDN (ADR 0022); Arabic glyphs come from our font (ADR 0025)
 if (typeof window !== "undefined") {
@@ -128,6 +134,7 @@ export function BoardEditor(props: Props) {
   const [removed, setRemoved] = useState<null | "access" | "signed-out">(null);
   const [splitOpen, setSplitOpen] = useState(Boolean(props.initialDocId));
   const [splitDocId, setSplitDocId] = useState<string | null>(props.initialDocId ?? null);
+  const [workshopOpen, setWorkshopOpen] = useState(false);
   const apiRef = useRef<ExcalidrawImperativeAPI | null>(null);
   const modRef = useRef<ExcalidrawModule | null>(null);
   const versionRef = useRef(props.version);
@@ -174,6 +181,7 @@ export function BoardEditor(props: Props) {
   const [commentCount, setCommentCount] = useState(0);
   const [slidesHost, setSlidesHost] = useState<HTMLDivElement | null>(null);
   const [historyHost, setHistoryHost] = useState<HTMLDivElement | null>(null);
+  const [layersHost, setLayersHost] = useState<HTMLDivElement | null>(null);
   const [stage, setStage] = useState<HTMLDivElement | null>(null);
   const [presenting, setPresenting] = useState(false);
   // docked by default: an undocked sidebar closes on any click on the board, which would get in
@@ -369,6 +377,17 @@ export function BoardEditor(props: Props) {
       else thumbStaleRef.current = true;
     } catch (err) {
       console.warn("[editor]", err);
+      if (typeof navigator !== "undefined" && !navigator.onLine) {
+        const curApi = apiRef.current;
+        if (curApi) {
+          void enqueueSave(sceneId, {
+            baseVersion: versionRef.current,
+            elements: curApi.getSceneElementsIncludingDeleted(),
+            appState: curApi.getAppState() as unknown as Record<string, unknown>,
+            delta: false,
+          }).catch(() => undefined);
+        }
+      }
       setStatus("error");
       timerRef.current = setTimeout(() => void save(), 5000); // retry
     } finally {
@@ -386,6 +405,28 @@ export function BoardEditor(props: Props) {
   const { dark, setPref: setThemePref } = useTheme();
   const themeRef = useRef<"light" | "dark">("light");
   themeRef.current = dark ? "dark" : "light";
+
+  // Flush any IndexedDB offline-queued saves when connectivity returns (Phase 4B).
+  useEffect(() => {
+    const onOnline = () => {
+      void flushQueuedSaves(sceneId, async (item) => {
+        const res = await fetch(`/api/scenes/${sceneId}`, {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(item.payload),
+        });
+        if (res.ok) {
+          const out = (await res.json()) as { version?: number };
+          if (typeof out.version === "number") versionRef.current = out.version;
+          setStatus("saved");
+          return true;
+        }
+        return false;
+      });
+    };
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
+  }, [sceneId]);
 
   const onChange = useCallback(
     (elements: readonly unknown[], appState: unknown) => {
@@ -856,6 +897,22 @@ export function BoardEditor(props: Props) {
         <BookmarkButton kind="board" targetId={sceneId} label={title} spaceId={props.spaceId} />
         <button
           type="button"
+          data-testid="workshop-toggle"
+          aria-pressed={workshopOpen}
+          aria-label="Workshop timer and voting"
+          title="Workshop timer, voting, and reactions"
+          onClick={() => setWorkshopOpen((v) => !v)}
+          className={button(
+            "ghost",
+            "sm",
+            `h-8 w-8 p-0 ${workshopOpen ? "bg-brand-soft text-brand-strong hover:bg-brand-soft" : ""}`,
+          )}
+        >
+          <Timer className="h-4 w-4" aria-hidden />
+        </button>
+        <BoardActionsMenu sceneId={sceneId} canEdit={canEdit} canShare={props.canShare} />
+        <button
+          type="button"
           data-testid="split-doc-toggle"
           aria-pressed={splitOpen}
           aria-label={splitOpen ? "Close side-by-side doc" : "Open doc beside canvas"}
@@ -964,6 +1021,13 @@ export function BoardEditor(props: Props) {
                   >
                     <History className="h-4 w-4" aria-hidden />
                   </mod.Sidebar.TabTrigger>
+                  <mod.Sidebar.TabTrigger
+                    tab="layers"
+                    title="Layers"
+                    data-testid="sidebar-tab-layers"
+                  >
+                    <Layers className="h-4 w-4" aria-hidden />
+                  </mod.Sidebar.TabTrigger>
                 </mod.DefaultSidebar.TabTriggers>
                 <mod.Sidebar.Tab tab="notes" className="sab-notes-tab">
                   <div ref={setNotesHost} className="h-full min-h-0" />
@@ -976,6 +1040,9 @@ export function BoardEditor(props: Props) {
                 </mod.Sidebar.Tab>
                 <mod.Sidebar.Tab tab="history" className="sab-notes-tab">
                   <div ref={setHistoryHost} className="h-full min-h-0" />
+                </mod.Sidebar.Tab>
+                <mod.Sidebar.Tab tab="layers" className="sab-notes-tab">
+                  <div ref={setLayersHost} className="h-full min-h-0" />
                 </mod.Sidebar.Tab>
               </mod.DefaultSidebar>
             )}
@@ -1041,6 +1108,23 @@ export function BoardEditor(props: Props) {
               canEdit={canEdit}
               open={sidebarTab === "history"}
               host={historyHost}
+            />
+          )}
+          {editorApi && (
+            <LayersPanel
+              api={editorApi}
+              canEdit={canEdit}
+              open={sidebarTab === "layers"}
+              host={layersHost}
+            />
+          )}
+          {workshopOpen && (
+            <WorkshopPanel
+              api={editorApi}
+              sceneId={sceneId}
+              canEdit={canEdit}
+              canComment={canComment}
+              onClose={() => setWorkshopOpen(false)}
             />
           )}
           {live.following && (

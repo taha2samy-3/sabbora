@@ -608,3 +608,62 @@ export const bookmarks = pgTable(
     index("bookmarks_user_created_idx").on(t.userId, t.createdAt),
   ],
 );
+
+// ── Phase 4B: Workshop sessions/votes & public read-only embed tokens ──
+
+/** Live workshop state (timer + voting) per board. */
+export const workshopSessions = pgTable("workshop_sessions", {
+  sceneId: text("scene_id")
+    .primaryKey()
+    .references(() => scenes.id, { onDelete: "cascade" }),
+  timerDurationSec: integer("timer_duration_sec").notNull().default(300),
+  timerEndsAt: ts("timer_ends_at"),
+  timerRunning: boolean("timer_running").notNull().default(false),
+  votingOpen: boolean("voting_open").notNull().default(false),
+  votesPerUser: integer("votes_per_user").notNull().default(3),
+  updatedBy: text("updated_by").references(() => users.id, { onDelete: "set null" }),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+});
+
+/** Per-user element votes inside a workshop session. */
+export const workshopVotes = pgTable(
+  "workshop_votes",
+  {
+    id: text("id").primaryKey(),
+    sceneId: text("scene_id")
+      .notNull()
+      .references(() => scenes.id, { onDelete: "cascade" }),
+    elementId: text("element_id").notNull(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    count: integer("count").notNull().default(1),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex("workshop_votes_scene_el_user_uq").on(t.sceneId, t.elementId, t.userId),
+    index("workshop_votes_scene_idx").on(t.sceneId),
+  ],
+);
+
+/** Tokenized read-only iframe embeds (`/embed/[token]`); only sha256(token) is stored. */
+export const embedLinks = pgTable(
+  "embed_links",
+  {
+    id: text("id").primaryKey(),
+    sceneId: text("scene_id")
+      .notNull()
+      .references(() => scenes.id, { onDelete: "cascade" }),
+    tokenHash: text("token_hash").notNull(),
+    label: text("label").notNull().default("Embed"),
+    allowedOrigins: jsonb("allowed_origins").$type<string[]>().notNull().default(["*"]),
+    expiresAt: ts("expires_at"),
+    revokedAt: ts("revoked_at"),
+    createdBy: text("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex("embed_links_token_hash_uq").on(t.tokenHash),
+    index("embed_links_scene_idx").on(t.sceneId),
+  ],
+);

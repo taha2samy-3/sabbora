@@ -80,7 +80,7 @@ jobs:
             specs: e2e/links.spec.ts e2e/teams.spec.ts
           - shard: mcp-docs
             smoke: false
-            specs: e2e/mcp.spec.ts e2e/docs.spec.ts
+            specs: e2e/mcp.spec.ts e2e/docs.spec.ts e2e/phase4b.spec.ts
     steps:
       - uses: actions/checkout@v4
       - uses: jdx/mise-action@v2

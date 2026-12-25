@@ -50,8 +50,8 @@ export async function apiTokenRevoked(tokenId: string) {
   await v?.publish(API_TOKEN_REVOKED_CHANNEL, tokenId).catch(() => undefined);
 }
 
-/** comments or notes on a board changed: open editors fetch them again (plan 0001) */
-export async function boardEvent(sceneId: string, kind: "comments" | "notes") {
+/** comments, notes, or workshop state on a board changed: open editors fetch them again */
+export async function boardEvent(sceneId: string, kind: "comments" | "notes" | "workshop") {
   const v = await valkey();
   await v?.publish(BOARD_EVENT_CHANNEL, JSON.stringify({ sceneId, kind })).catch(() => undefined);
 }
