@@ -1,11 +1,28 @@
 "use client";
-// Dual-layer Knowledge Graph Observatory (/graph): global view with Orphans & Tag filters
-// so teams can audit disconnected Docs/Boards instead of staring at a hairball.
-import { FileText, LayoutDashboard, Loader2, Network, X } from "lucide-react";
+// Dual-layer Knowledge Graph Observatory (/graph): search, tag/type color groups,
+// wheel zoom + drag pan, Orphans & Tag filters.
+import { FileText, LayoutDashboard, Loader2, Network, RotateCcw, Search, X } from "lucide-react";
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type GraphEdge, type GraphNode, layoutGraph } from "../../lib/graph-core.ts";
-import { Badge, button, cx, selectClass } from "../ui.tsx";
+import { Badge, button, cx, inputClass, selectClass } from "../ui.tsx";
+
+const TAG_PALETTE = [
+  "#6965db",
+  "#059669",
+  "#d97706",
+  "#0284c7",
+  "#e11d48",
+  "#7c3aed",
+  "#0d9488",
+  "#ea580c",
+];
+
+function tagColor(tag: string): string {
+  let h = 0;
+  for (const ch of tag) h = (h * 31 + ch.charCodeAt(0)) | 0;
+  return TAG_PALETTE[Math.abs(h) % TAG_PALETTE.length] ?? "#6965db";
+}
 
 export function GraphView({ spaces }: { spaces: { id: string; name: string }[] }) {
   const [nodes, setNodes] = useState<GraphNode[]>([]);
@@ -14,8 +31,13 @@ export function GraphView({ spaces }: { spaces: { id: string; name: string }[] }
   const [spaceId, setSpaceId] = useState("");
   const [tag, setTag] = useState("");
   const [orphansOnly, setOrphansOnly] = useState(false);
+  const [colorBy, setColorBy] = useState<"type" | "tag">("type");
+  const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState<GraphNode | null>(null);
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [view, setView] = useState({ x: 0, y: 0, zoom: 1 });
+  const panRef = useRef<{ sx: number; sy: number; vx: number; vy: number } | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -48,19 +70,47 @@ export function GraphView({ spaces }: { spaces: { id: string; name: string }[] }
   const H = 600;
   const positions = useMemo(() => layoutGraph(nodes, edges, W, H), [nodes, edges]);
   const orphanCount = useMemo(() => nodes.filter((n) => n.orphan).length, [nodes]);
+  const needle = search.trim().toLowerCase();
+
+  const focusNodeId = hoveredId ?? selected?.id ?? null;
+  const neighborIds = useMemo(() => {
+    if (!focusNodeId) return null;
+    const s = new Set<string>([focusNodeId]);
+    for (const e of edges) {
+      if (e.from === focusNodeId) s.add(e.to);
+      if (e.to === focusNodeId) s.add(e.from);
+    }
+    return s;
+  }, [focusNodeId, edges]);
+
+  const vbW = W / view.zoom;
+  const vbH = H / view.zoom;
 
   return (
     <div className="flex h-[calc(100dvh-3.5rem)] flex-col bg-canvas">
-      <div className="flex flex-wrap items-center gap-3 border-b border-stone-200 bg-surface px-6 py-3 text-sm">
+      <div className="flex flex-wrap items-center gap-2.5 border-b border-stone-200 bg-surface px-6 py-3 text-sm">
         <span className="inline-flex items-center gap-2 font-semibold text-stone-900">
           <Network className="h-4 w-4 text-brand" aria-hidden />
           Knowledge Graph
         </span>
+        <div className="relative">
+          <Search
+            className="pointer-events-none absolute start-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-stone-400"
+            aria-hidden
+          />
+          <input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Find node…"
+            aria-label="Find node"
+            className={cx(inputClass, "h-8 w-40 ps-8 text-xs")}
+          />
+        </div>
         <select
           aria-label="Filter by space"
           value={spaceId}
           onChange={(e) => setSpaceId(e.target.value)}
-          className={cx(selectClass, "h-8 w-44 text-xs")}
+          className={cx(selectClass, "h-8 w-40 text-xs")}
         >
           <option value="">All spaces</option>
           {spaces.map((s) => (
@@ -73,7 +123,7 @@ export function GraphView({ spaces }: { spaces: { id: string; name: string }[] }
           aria-label="Filter by tag"
           value={tag}
           onChange={(e) => setTag(e.target.value)}
-          className={cx(selectClass, "h-8 w-40 text-xs")}
+          className={cx(selectClass, "h-8 w-36 text-xs")}
         >
           <option value="">All tags</option>
           {allTags.map((t) => (
@@ -82,6 +132,15 @@ export function GraphView({ spaces }: { spaces: { id: string; name: string }[] }
             </option>
           ))}
         </select>
+        <select
+          aria-label="Color nodes by"
+          value={colorBy}
+          onChange={(e) => setColorBy(e.target.value as "type" | "tag")}
+          className={cx(selectClass, "h-8 w-32 text-xs")}
+        >
+          <option value="type">Color: Type</option>
+          <option value="tag">Color: Tag</option>
+        </select>
         <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-stone-700">
           <input
             type="checkbox"
@@ -89,25 +148,51 @@ export function GraphView({ spaces }: { spaces: { id: string; name: string }[] }
             onChange={(e) => setOrphansOnly(e.target.checked)}
             className="accent-brand"
           />
-          Orphans only ({orphanCount})
+          Orphans ({orphanCount})
         </label>
+        <button
+          type="button"
+          onClick={() => setView({ x: 0, y: 0, zoom: 1 })}
+          aria-label="Reset zoom"
+          className={button("ghost", "sm", "h-8 gap-1 px-2 text-xs")}
+        >
+          <RotateCcw className="h-3.5 w-3.5" aria-hidden />
+          Reset
+        </button>
         <span className="ms-auto flex items-center gap-3 text-xs text-stone-500">
-          <span className="inline-flex items-center gap-1">
-            <span className="h-2.5 w-2.5 rounded-full bg-brand" aria-hidden /> Board
-          </span>
-          <span className="inline-flex items-center gap-1">
-            <span className="h-2.5 w-2.5 rounded-full bg-emerald-600" aria-hidden /> Doc
-          </span>
-          <span className="inline-flex items-center gap-1">
-            <span className="h-2.5 w-2.5 rounded-full bg-amber-500" aria-hidden /> Orphan
-          </span>
           <span>
             {nodes.length} nodes · {edges.length} links
           </span>
         </span>
       </div>
 
-      <div className="relative min-h-0 flex-1 overflow-hidden">
+      <div
+        className="relative min-h-0 flex-1 overflow-hidden"
+        onWheel={(e) => {
+          const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+          setView((v) => {
+            const zoom = Math.min(4, Math.max(0.5, v.zoom * factor));
+            return { ...v, zoom };
+          });
+        }}
+        onPointerDown={(e) => {
+          if ((e.target as Element).closest("[role=button]")) return;
+          panRef.current = { sx: e.clientX, sy: e.clientY, vx: view.x, vy: view.y };
+        }}
+        onPointerMove={(e) => {
+          const p = panRef.current;
+          if (!p) return;
+          const dx = (e.clientX - p.sx) / view.zoom;
+          const dy = (e.clientY - p.sy) / view.zoom;
+          setView((v) => ({ ...v, x: p.vx - dx, y: p.vy - dy }));
+        }}
+        onPointerUp={() => {
+          panRef.current = null;
+        }}
+        onPointerLeave={() => {
+          panRef.current = null;
+        }}
+      >
         {loading ? (
           <div className="flex h-full items-center justify-center text-sm text-stone-500">
             <Loader2 className="me-2 h-4 w-4 animate-spin" aria-hidden />
@@ -119,8 +204,8 @@ export function GraphView({ spaces }: { spaces: { id: string; name: string }[] }
           </div>
         ) : (
           <svg
-            viewBox={`0 0 ${W} ${H}`}
-            className="h-full w-full"
+            viewBox={`${view.x} ${view.y} ${vbW} ${vbH}`}
+            className="h-full w-full cursor-grab active:cursor-grabbing"
             data-testid="global-graph-svg"
             role="img"
             aria-label="Knowledge graph of boards and docs"
@@ -135,7 +220,8 @@ export function GraphView({ spaces }: { spaces: { id: string; name: string }[] }
                 const a = positions.get(e.from);
                 const b = positions.get(e.to);
                 if (!a || !b) return null;
-                const hi = selected && (selected.id === e.from || selected.id === e.to);
+                const hi = focusNodeId !== null && (focusNodeId === e.from || focusNodeId === e.to);
+                const dim = focusNodeId !== null && !hi;
                 return (
                   <line
                     key={`${e.from}->${e.to}:${e.kind}`}
@@ -145,7 +231,7 @@ export function GraphView({ spaces }: { spaces: { id: string; name: string }[] }
                     y2={b.y}
                     stroke={hi ? "var(--color-brand)" : "var(--color-stone-300)"}
                     strokeWidth={hi ? 2 : 1.1}
-                    strokeOpacity={hi ? 0.95 : 0.65}
+                    strokeOpacity={hi ? 0.95 : dim ? 0.15 : 0.65}
                   />
                 );
               })}
@@ -153,12 +239,20 @@ export function GraphView({ spaces }: { spaces: { id: string; name: string }[] }
               const p = positions.get(n.id);
               if (!p) return null;
               const r = Math.min(20, 8 + (n.degree ?? 0) * 1.8);
-              const fill = n.orphan
-                ? "#f59e0b"
-                : n.kind === "doc"
-                  ? "#059669"
-                  : "var(--color-brand)";
+              const fill =
+                colorBy === "tag" && n.tags[0]
+                  ? tagColor(n.tags[0])
+                  : n.orphan
+                    ? "#f59e0b"
+                    : n.kind === "doc"
+                      ? "#059669"
+                      : "var(--color-brand)";
               const active = selected?.id === n.id;
+              const searchMatch =
+                !needle ||
+                n.title.toLowerCase().includes(needle) ||
+                n.tags.some((t) => t.toLowerCase().includes(needle));
+              const dim = (neighborIds !== null && !neighborIds.has(n.id)) || !searchMatch;
               return (
                 // biome-ignore lint/a11y/useSemanticElements: SVG <g> node inside <svg> cannot be an HTML <button>
                 <g
@@ -167,7 +261,10 @@ export function GraphView({ spaces }: { spaces: { id: string; name: string }[] }
                   role="button"
                   tabIndex={0}
                   aria-label={n.title}
-                  className="cursor-pointer outline-none"
+                  opacity={dim ? 0.2 : 1}
+                  className="cursor-pointer outline-none transition-opacity"
+                  onMouseEnter={() => setHoveredId(n.id)}
+                  onMouseLeave={() => setHoveredId(null)}
                   onClick={() => setSelected(n)}
                   onKeyDown={(e) => {
                     if (e.key === "Enter" || e.key === " ") {
@@ -179,7 +276,7 @@ export function GraphView({ spaces }: { spaces: { id: string; name: string }[] }
                   <circle
                     r={active ? r + 4 : r}
                     fill={fill}
-                    fillOpacity={active ? 1 : 0.85}
+                    fillOpacity={active ? 1 : 0.88}
                     stroke={active ? "#111827" : "#ffffff"}
                     strokeWidth={active ? 2.5 : 1.5}
                   />

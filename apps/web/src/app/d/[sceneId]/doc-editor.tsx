@@ -14,6 +14,7 @@ import {
   FileCode2,
   ListTree,
   Loader2,
+  Scissors,
   Share2,
   SlidersHorizontal,
   TriangleAlert,
@@ -474,14 +475,39 @@ export function DocEditor({
             </p>
             <ul className="flex flex-col gap-1 text-xs">
               {headings.map((h) => (
-                <li key={h.slug} style={{ paddingInlineStart: `${(h.level - 1) * 10}px` }}>
+                <li
+                  key={h.slug}
+                  className="group/h flex items-center gap-1"
+                  style={{ paddingInlineStart: `${(h.level - 1) * 10}px` }}
+                >
                   <a
                     dir="auto"
                     href={`#${h.slug}`}
-                    className="block truncate rounded px-1.5 py-1 text-stone-600 hover:bg-stone-100 hover:text-stone-900"
+                    className="min-w-0 flex-1 truncate rounded px-1.5 py-1 text-stone-600 hover:bg-stone-100 hover:text-stone-900"
                   >
                     {h.text}
                   </a>
+                  {canEdit && h.level === 2 && (
+                    <button
+                      type="button"
+                      title="Extract section to new doc"
+                      aria-label={`Extract ${h.text} to new doc`}
+                      onClick={async () => {
+                        const res = await fetch(`/api/docs/${sceneId}/extract`, {
+                          method: "POST",
+                          headers: { "content-type": "application/json" },
+                          body: JSON.stringify({ heading: h.text }),
+                        });
+                        if (res.ok) {
+                          const out = (await res.json()) as { parentDocMd: string };
+                          setMd(out.parentDocMd);
+                        }
+                      }}
+                      className="hidden shrink-0 cursor-pointer rounded p-0.5 text-stone-400 hover:bg-stone-100 hover:text-brand group-hover/h:inline-flex"
+                    >
+                      <Scissors className="h-3 w-3" aria-hidden />
+                    </button>
+                  )}
                 </li>
               ))}
             </ul>
