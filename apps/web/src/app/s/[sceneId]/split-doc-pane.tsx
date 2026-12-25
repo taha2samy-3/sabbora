@@ -65,6 +65,7 @@ export function SplitDocPane({
   );
   const [savedPair, setSavedPair] = useState(false);
   const [loadingList, setLoadingList] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const versionRef = useRef(1);
   const dirtyRef = useRef(false);
@@ -100,24 +101,47 @@ export function SplitDocPane({
   useEffect(() => {
     if (!docId) {
       setDoc(null);
+      setLoadError(null);
       return;
     }
     let cancelled = false;
-    fetch(`/api/docs/${docId}`, { cache: "no-store" })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d: LoadedDoc | null) => {
-        if (cancelled || !d) return;
+    setDoc(null);
+    setLoadError(null);
+    const ac = new AbortController();
+    const timer = window.setTimeout(() => ac.abort(), 15_000);
+    fetch(`/api/docs/${docId}`, { cache: "no-store", signal: ac.signal })
+      .then(async (r) => {
+        if (!r.ok) {
+          throw new Error(
+            r.status === 404 ? "Document not found (or not a doc)." : `Failed (${r.status})`,
+          );
+        }
+        return (await r.json()) as LoadedDoc;
+      })
+      .then((d) => {
+        if (cancelled) return;
         setDoc(d);
         setMd(d.docMd);
         versionRef.current = d.version;
         setStatus("saved");
         setView(roleCanEdit(d.role) ? "edit" : "read");
       })
-      .catch(() => {
-        if (!cancelled) setStatus("error");
-      });
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        setStatus("error");
+        setLoadError(
+          err instanceof Error && err.name === "AbortError"
+            ? "Loading timed out. Try again or pick another doc."
+            : err instanceof Error
+              ? err.message
+              : "Could not load document.",
+        );
+      })
+      .finally(() => window.clearTimeout(timer));
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
+      ac.abort();
       if (timerRef.current) clearTimeout(timerRef.current);
     };
   }, [docId]);
@@ -371,8 +395,24 @@ export function SplitDocPane({
             )}
           </ul>
         </div>
+      ) : loadError ? (
+        <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center text-sm text-stone-600">
+          <TriangleAlert className="h-5 w-5 text-red-600" aria-hidden />
+          <p>{loadError}</p>
+          <button
+            type="button"
+            onClick={() => {
+              setLoadError(null);
+              onSelectDoc(null);
+            }}
+            className={button("secondary", "sm")}
+          >
+            Back to docs list
+          </button>
+        </div>
       ) : !doc ? (
-        <div className="flex flex-1 items-center justify-center text-xs text-stone-500">
+        <div className="flex flex-1 items-center justify-center gap-2 text-xs text-stone-500">
+          <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
           Loading document…
         </div>
       ) : view === "edit" && canEditDoc ? (
