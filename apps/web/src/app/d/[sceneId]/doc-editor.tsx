@@ -26,7 +26,6 @@ import { CommandSearch } from "../../command-search.tsx";
 import { LocalGraphWidget } from "../../s/[sceneId]/local-graph.tsx";
 import { ShareButton } from "../../share/share-dialog.tsx";
 import { button, cx, inputClass, selectSmClass } from "../../ui.tsx";
-import { LocalGraphWidget } from "../../s/[sceneId]/local-graph.tsx";
 import { DocPreview } from "./doc-preview.tsx";
 
 type ViewMode = "edit" | "split" | "read";
