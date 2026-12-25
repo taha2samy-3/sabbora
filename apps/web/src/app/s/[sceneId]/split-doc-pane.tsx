@@ -439,6 +439,11 @@ export function SplitDocPane({
             md={md}
             canEdit={canEditDoc}
             dark={dark}
+            dir={
+              doc.properties?.dir === "rtl" || doc.properties?.dir === "ltr"
+                ? doc.properties.dir
+                : "auto"
+            }
             onChangeMd={(next) => {
               setMd(next);
               scheduleSave();

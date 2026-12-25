@@ -26,7 +26,7 @@ import { BookmarkButton } from "../../bookmark-button.tsx";
 import { CommandSearch } from "../../command-search.tsx";
 import { LocalGraphWidget } from "../../s/[sceneId]/local-graph.tsx";
 import { ShareButton } from "../../share/share-dialog.tsx";
-import { button, cx, inputClass, selectSmClass } from "../../ui.tsx";
+import { button, cx, iconButton, inputClass, selectSmClass, Tip } from "../../ui.tsx";
 import { DocPreview } from "./doc-preview.tsx";
 import { SmartRelatedWidget } from "./related-widget.tsx";
 
@@ -85,6 +85,8 @@ export function DocEditor({
   const [showProps, setShowProps] = useState(true);
   const [showToc, setShowToc] = useState(true);
   const [status, setStatus] = useState<SaveState>(canEdit ? "saved" : "readonly");
+  const docDir: "auto" | "rtl" | "ltr" =
+    properties.dir === "rtl" || properties.dir === "ltr" ? properties.dir : "auto";
   const versionRef = useRef(initialVersion);
   const dirtyRef = useRef(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -154,17 +156,26 @@ export function DocEditor({
 
   return (
     <div className="flex h-dvh flex-col bg-surface text-stone-900">
-      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-stone-200 bg-surface px-3">
-        <Link href={backHref} className={button("ghost", "sm", "h-8 w-8 p-0")} aria-label="Back">
-          <ArrowLeft className="h-4 w-4" aria-hidden />
-        </Link>
-        <nav className="flex min-w-0 flex-1 items-center gap-1 text-sm" aria-label="Breadcrumb">
+      <header className="flex h-14 shrink-0 items-center gap-2.5 border-b border-stone-200 bg-surface ps-3 pe-4 text-[15px]">
+        <Tip label="Back to boards" align="start">
+          <Link
+            href={backHref}
+            className={iconButton(false, "md", "text-stone-500 hover:text-stone-900")}
+            aria-label="Back"
+          >
+            <ArrowLeft className="h-5 w-5" aria-hidden />
+          </Link>
+        </Tip>
+        <nav className="flex min-w-0 flex-1 items-center gap-1" aria-label="Breadcrumb">
           {crumbs.map((c) => (
             <span key={c.href} className="hidden items-center gap-1 text-stone-500 sm:flex">
-              <Link href={c.href} className="truncate hover:text-stone-900">
+              <Link
+                href={c.href}
+                className="truncate rounded-md px-2 py-1 hover:bg-stone-100 hover:text-stone-900"
+              >
                 {c.label}
               </Link>
-              <ChevronRight className="h-3.5 w-3.5 text-stone-400" aria-hidden />
+              <ChevronRight className="h-4 w-4 text-stone-400" aria-hidden />
             </span>
           ))}
           {canEdit ? (
@@ -177,10 +188,10 @@ export function DocEditor({
                 setTitle(e.target.value);
                 scheduleSave();
               }}
-              className="min-w-0 flex-1 rounded-md bg-transparent px-1.5 py-0.5 font-semibold text-stone-900 outline-none hover:bg-stone-100 focus:bg-stone-50 focus:ring-2 focus:ring-brand/30"
+              className="min-w-0 flex-1 rounded-md bg-transparent px-2 py-1 font-semibold text-stone-900 outline-none hover:bg-stone-100 focus:bg-stone-50 focus:ring-2 focus:ring-brand/30"
             />
           ) : (
-            <span dir="auto" className="truncate px-1.5 font-semibold text-stone-900">
+            <span dir="auto" className="truncate px-2 font-semibold text-stone-900">
               {title}
             </span>
           )}
@@ -188,14 +199,16 @@ export function DocEditor({
 
         {/* Save status */}
         {status !== "readonly" && (
-          <span className="flex shrink-0 items-center gap-1 text-xs text-stone-500" role="status">
-            {status === "saved" && <CloudCheck className="h-4 w-4 text-emerald-600" aria-hidden />}
-            {status === "saving" && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />}
+          <span className="flex shrink-0 items-center gap-1.5 text-sm text-stone-500" role="status">
+            {status === "saved" && (
+              <CloudCheck className="h-[18px] w-[18px] text-emerald-600" aria-hidden />
+            )}
+            {status === "saving" && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}
             {status === "unsaved" && (
-              <span className="h-1.5 w-1.5 rounded-full bg-amber-500" aria-hidden />
+              <span className="h-2 w-2 rounded-full bg-amber-500" aria-hidden />
             )}
             {(status === "error" || status === "conflict") && (
-              <TriangleAlert className="h-3.5 w-3.5 text-red-600" aria-hidden />
+              <TriangleAlert className="h-4 w-4 text-red-600" aria-hidden />
             )}
             <span className="hidden md:inline">
               {status === "saved"
@@ -236,13 +249,13 @@ export function DocEditor({
                 aria-pressed={mode === opt.id}
                 onClick={() => setMode(opt.id)}
                 className={cx(
-                  "inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs font-medium",
+                  "inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium",
                   mode === opt.id
                     ? "bg-brand-soft text-brand-strong"
                     : "text-stone-600 hover:bg-stone-100",
                 )}
               >
-                <opt.Icon className="h-3.5 w-3.5" aria-hidden />
+                <opt.Icon className="h-4 w-4" aria-hidden />
                 {opt.label}
               </button>
             ))}
@@ -250,43 +263,52 @@ export function DocEditor({
         )}
 
         {canEdit && (
+          <Tip label="Save checkpoint snapshot" align="end">
+            <button
+              type="button"
+              onClick={() => void save(true)}
+              className={iconButton(false, "md")}
+              aria-label="Save checkpoint"
+            >
+              <BookmarkPlus className="h-[18px] w-[18px]" aria-hidden />
+            </button>
+          </Tip>
+        )}
+        <Tip label="Toggle properties bar" align="end">
           <button
             type="button"
-            onClick={() => void save(true)}
-            title="Save checkpoint snapshot"
-            className={button("ghost", "sm", "h-8 w-8 p-0")}
-            aria-label="Save checkpoint"
+            onClick={() => setShowProps((v) => !v)}
+            aria-pressed={showProps}
+            className={iconButton(showProps, "md")}
+            aria-label="Toggle properties"
           >
-            <BookmarkPlus className="h-4 w-4" aria-hidden />
+            <SlidersHorizontal className="h-[18px] w-[18px]" aria-hidden />
           </button>
-        )}
-        <button
-          type="button"
-          onClick={() => setShowProps((v) => !v)}
-          aria-pressed={showProps}
-          title="Toggle properties"
-          className={button("ghost", "sm", "h-8 w-8 p-0")}
-          aria-label="Toggle properties"
-        >
-          <SlidersHorizontal className="h-4 w-4" aria-hidden />
-        </button>
-        <BookmarkButton kind="doc" targetId={sceneId} label={title} spaceId={spaceId} />
-        <button
-          type="button"
-          onClick={() => setShowToc((v) => !v)}
-          aria-pressed={showToc}
-          title="Toggle outline"
-          className={button("ghost", "sm", "h-8 w-8 p-0")}
-          aria-label="Toggle outline"
-        >
-          <ListTree className="h-4 w-4" aria-hidden />
-        </button>
+        </Tip>
+        <BookmarkButton
+          kind="doc"
+          targetId={sceneId}
+          label={title}
+          spaceId={spaceId}
+          className="h-9 w-9 [&_svg]:h-[18px] [&_svg]:w-[18px]"
+        />
+        <Tip label="Toggle outline & links" align="end">
+          <button
+            type="button"
+            onClick={() => setShowToc((v) => !v)}
+            aria-pressed={showToc}
+            className={iconButton(showToc, "md")}
+            aria-label="Toggle outline"
+          >
+            <ListTree className="h-[18px] w-[18px]" aria-hidden />
+          </button>
+        </Tip>
         <CommandSearch compact />
         {canShare && (
           <ShareButton
             target={{ kind: "scene", id: sceneId }}
-            icon={<Share2 className="h-3.5 w-3.5" aria-hidden />}
-            className={button("primary", "sm")}
+            icon={<Share2 className="h-4 w-4" aria-hidden />}
+            className={button("primary", "md")}
           />
         )}
       </header>
@@ -339,6 +361,32 @@ export function DocEditor({
               className={cx(inputClass, "h-7 w-48 px-2 text-xs")}
             />
           </label>
+          <fieldset
+            className="ms-auto inline-flex items-center gap-1.5 border-0 p-0"
+            aria-label="Text direction"
+          >
+            <span className="font-medium text-stone-500">Direction</span>
+            <div className="inline-flex rounded-md border border-stone-200 bg-surface p-0.5">
+              {(["auto", "rtl", "ltr"] as const).map((d) => (
+                <button
+                  key={d}
+                  type="button"
+                  disabled={!canEdit}
+                  data-testid={`doc-dir-${d}`}
+                  aria-pressed={docDir === d}
+                  onClick={() => updateProp("dir", d === "auto" ? undefined : d)}
+                  className={cx(
+                    "cursor-pointer rounded px-2 py-0.5 text-[11px] font-medium uppercase transition-colors disabled:opacity-50",
+                    docDir === d
+                      ? "bg-brand-soft text-brand-strong"
+                      : "text-stone-600 hover:bg-stone-100",
+                  )}
+                >
+                  {d}
+                </button>
+              ))}
+            </div>
+          </fieldset>
         </div>
       )}
 
@@ -346,6 +394,7 @@ export function DocEditor({
       <div className="flex min-h-0 flex-1">
         {(mode === "edit" || mode === "split") && canEdit && (
           <div
+            dir={docDir === "auto" ? undefined : docDir}
             className={cx(
               "min-h-0 min-w-0 overflow-y-auto border-stone-200 bg-surface",
               mode === "split" ? "w-1/2 border-e" : "w-full",
@@ -381,6 +430,7 @@ export function DocEditor({
               md={md}
               canEdit={canEdit}
               dark={dark}
+              dir={docDir}
               onChangeMd={(next) => {
                 setMd(next);
                 scheduleSave();
