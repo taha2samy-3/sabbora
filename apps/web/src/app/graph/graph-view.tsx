@@ -125,24 +125,30 @@ export function GraphView({ spaces }: { spaces: { id: string; name: string }[] }
             role="img"
             aria-label="Knowledge graph of boards and docs"
           >
-            {edges.map((e) => {
-              const a = positions.get(e.from);
-              const b = positions.get(e.to);
-              if (!a || !b) return null;
-              const hi = selected && (selected.id === e.from || selected.id === e.to);
-              return (
-                <line
-                  key={`${e.from}-${e.to}-${e.kind}`}
-                  x1={a.x}
-                  y1={a.y}
-                  x2={b.x}
-                  y2={b.y}
-                  stroke={hi ? "var(--color-brand)" : "var(--color-stone-300)"}
-                  strokeWidth={hi ? 2 : 1.1}
-                  strokeOpacity={hi ? 0.95 : 0.65}
-                />
-              );
-            })}
+            {edges
+              .filter(
+                (e, idx, arr) =>
+                  arr.findIndex((o) => o.from === e.from && o.to === e.to && o.kind === e.kind) ===
+                  idx,
+              )
+              .map((e) => {
+                const a = positions.get(e.from);
+                const b = positions.get(e.to);
+                if (!a || !b) return null;
+                const hi = selected && (selected.id === e.from || selected.id === e.to);
+                return (
+                  <line
+                    key={`${e.from}->${e.to}:${e.kind}`}
+                    x1={a.x}
+                    y1={a.y}
+                    x2={b.x}
+                    y2={b.y}
+                    stroke={hi ? "var(--color-brand)" : "var(--color-stone-300)"}
+                    strokeWidth={hi ? 2 : 1.1}
+                    strokeOpacity={hi ? 0.95 : 0.65}
+                  />
+                );
+              })}
             {nodes.map((n) => {
               const p = positions.get(n.id);
               if (!p) return null;

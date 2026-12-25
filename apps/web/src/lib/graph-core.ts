@@ -92,105 +92,146 @@ export function layoutGraph(
   height = 560,
 ): Map<string, { x: number; y: number }> {
   const pos = new Map<string, { x: number; y: number }>();
-  const n = nodes.length;
-  if (!n) return pos;
-  const cx = width / 2;
-  const cy = height / 2;
-  const radius = Math.min(width, height) * 0.36;
-  nodes.forEach((node, i) => {
-    const angle = (2 * Math.PI * i) / n;
-    pos.set(node.id, { x: cx + Math.cos(angle) * radius, y: cy + Math.sin(angle) * radius });
-  });
-  if (n <= 1) return pos;
+  const total = nodes.length;
+  if (!total) return pos;
 
-  const iterations = Math.min(60, Math.max(20, Math.floor(1800 / n)));
-  const k = Math.sqrt((width * height) / n) * 0.55;
-  const k2 = k * k;
-  const invK = 1 / k;
-
-  // Flat typed arrays eliminate per-iteration object/Map allocations and string hash lookups.
   const indexById = new Map<string, number>();
-  const px = new Float64Array(n);
-  const py = new Float64Array(n);
-  const dx = new Float64Array(n);
-  const dy = new Float64Array(n);
-  for (let i = 0; i < n; i++) {
-    const id = (nodes[i] as { id: string }).id;
-    indexById.set(id, i);
-    const angle = (2 * Math.PI * i) / n;
-    px[i] = cx + Math.cos(angle) * radius;
-    py[i] = cy + Math.sin(angle) * radius;
-  }
-
-  const edgeU: number[] = [];
-  const edgeV: number[] = [];
+  const deg = new Int32Array(total);
+  for (let i = 0; i < total; i++) indexById.set((nodes[i] as { id: string }).id, i);
   for (const e of edges) {
     const u = indexById.get(e.from);
     const v = indexById.get(e.to);
     if (u === undefined || v === undefined) continue;
-    edgeU.push(u);
-    edgeV.push(v);
+    deg[u] = (deg[u] as number) + 1;
+    deg[v] = (deg[v] as number) + 1;
   }
-  const edgeCount = edgeU.length;
-  const maxX = width - 48;
-  const maxY = height - 48;
 
-  for (let step = 0; step < iterations; step++) {
-    dx.fill(0);
-    dy.fill(0);
-    // repulsion
+  // Separate connected nodes (force layout in upper/center canvas) from orphans (tidy grid below).
+  const connected: { id: string }[] = [];
+  const orphans: { id: string }[] = [];
+  for (let i = 0; i < total; i++) {
+    const node = nodes[i] as { id: string };
+    if ((deg[i] as number) > 0) connected.push(node);
+    else orphans.push(node);
+  }
+
+  const padX = 72;
+  const padY = 56;
+  const hasOrphans = orphans.length > 0;
+  const orphanRows = hasOrphans
+    ? Math.ceil(orphans.length / Math.max(4, Math.floor((width - 2 * padX) / 132)))
+    : 0;
+  const orphanBandH = hasOrphans ? Math.min(height * 0.55, orphanRows * 46 + 24) : 0;
+  const mainH = Math.max(180, height - orphanBandH);
+
+  // 1. Place connected nodes with zero-allocation flat typed arrays.
+  const n = connected.length;
+  if (n === 1) {
+    pos.set((connected[0] as { id: string }).id, { x: width / 2, y: mainH / 2 });
+  } else if (n > 1) {
+    const cx = width / 2;
+    const cy = mainH / 2;
+    const radius = Math.min(width - 2 * padX, mainH - 2 * padY) * 0.36;
+    const connIdx = new Map<string, number>();
+    const px = new Float64Array(n);
+    const py = new Float64Array(n);
+    const dx = new Float64Array(n);
+    const dy = new Float64Array(n);
     for (let i = 0; i < n; i++) {
-      const pxi = px[i] as number;
-      const pyi = py[i] as number;
-      let dxi = dx[i] as number;
-      let dyi = dy[i] as number;
-      for (let j = i + 1; j < n; j++) {
-        const vx = pxi - (px[j] as number) || 0.01;
-        const vy = pyi - (py[j] as number) || 0.01;
-        const dist2 = vx * vx + vy * vy || 0.0001;
-        const factor = k2 / dist2;
+      const id = (connected[i] as { id: string }).id;
+      connIdx.set(id, i);
+      const angle = (2 * Math.PI * i) / n;
+      px[i] = cx + Math.cos(angle) * radius;
+      py[i] = cy + Math.sin(angle) * radius;
+    }
+
+    const edgeU: number[] = [];
+    const edgeV: number[] = [];
+    for (const e of edges) {
+      const u = connIdx.get(e.from);
+      const v = connIdx.get(e.to);
+      if (u === undefined || v === undefined) continue;
+      edgeU.push(u);
+      edgeV.push(v);
+    }
+    const edgeCount = edgeU.length;
+    const iterations = Math.min(60, Math.max(24, Math.floor(1800 / n)));
+    const k = Math.min(130, Math.sqrt((width * mainH) / n) * 0.65);
+    const k2 = k * k;
+    const invK = 1 / k;
+    const maxX = width - padX;
+    const maxY = mainH - padY;
+
+    for (let step = 0; step < iterations; step++) {
+      dx.fill(0);
+      dy.fill(0);
+      for (let i = 0; i < n; i++) {
+        const pxi = px[i] as number;
+        const pyi = py[i] as number;
+        let dxi = dx[i] as number;
+        let dyi = dy[i] as number;
+        for (let j = i + 1; j < n; j++) {
+          const vx = pxi - (px[j] as number) || 0.01;
+          const vy = pyi - (py[j] as number) || 0.01;
+          const dist = Math.max(48, Math.hypot(vx, vy));
+          const factor = k2 / (dist * dist);
+          const fx = vx * factor;
+          const fy = vy * factor;
+          dxi += fx;
+          dyi += fy;
+          dx[j] = (dx[j] as number) - fx;
+          dy[j] = (dy[j] as number) - fy;
+        }
+        dx[i] = dxi;
+        dy[i] = dyi;
+      }
+      for (let e = 0; e < edgeCount; e++) {
+        const u = edgeU[e] as number;
+        const v = edgeV[e] as number;
+        const vx = (px[u] as number) - (px[v] as number);
+        const vy = (py[u] as number) - (py[v] as number);
+        const dist = Math.hypot(vx, vy) || 0.01;
+        const factor = dist * invK;
         const fx = vx * factor;
         const fy = vy * factor;
-        dxi += fx;
-        dyi += fy;
-        dx[j] = (dx[j] as number) - fx;
-        dy[j] = (dy[j] as number) - fy;
+        dx[u] = (dx[u] as number) - fx;
+        dy[u] = (dy[u] as number) - fy;
+        dx[v] = (dx[v] as number) + fx;
+        dy[v] = (dy[v] as number) + fy;
       }
-      dx[i] = dxi;
-      dy[i] = dyi;
+      const temp = 12 * (1 - step / iterations) + 2;
+      for (let i = 0; i < n; i++) {
+        const x = px[i] as number;
+        const y = py[i] as number;
+        const dxi = (dx[i] as number) + (cx - x) * 0.08;
+        const dyi = (dy[i] as number) + (cy - y) * 0.08;
+        const len = Math.hypot(dxi, dyi) || 0.01;
+        const scale = len < temp ? 1 : temp / len;
+        px[i] = Math.min(maxX, Math.max(padX, x + dxi * scale));
+        py[i] = Math.min(maxY, Math.max(padY, y + dyi * scale));
+      }
     }
-    // attraction
-    for (let e = 0; e < edgeCount; e++) {
-      const u = edgeU[e] as number;
-      const v = edgeV[e] as number;
-      const vx = (px[u] as number) - (px[v] as number);
-      const vy = (py[u] as number) - (py[v] as number);
-      const dist = Math.hypot(vx, vy) || 0.01;
-      const factor = dist * invK;
-      const fx = vx * factor;
-      const fy = vy * factor;
-      dx[u] = (dx[u] as number) - fx;
-      dy[u] = (dy[u] as number) - fy;
-      dx[v] = (dx[v] as number) + fx;
-      dy[v] = (dy[v] as number) + fy;
-    }
-    // gentle gravity + step clamp
-    const temp = 12 * (1 - step / iterations) + 2;
     for (let i = 0; i < n; i++) {
-      const x = px[i] as number;
-      const y = py[i] as number;
-      const dxi = (dx[i] as number) + (cx - x) * 0.05;
-      const dyi = (dy[i] as number) + (cy - y) * 0.05;
-      const len = Math.hypot(dxi, dyi) || 0.01;
-      const scale = len < temp ? 1 : temp / len;
-      const nx = x + dxi * scale;
-      const ny = y + dyi * scale;
-      px[i] = Math.min(maxX, Math.max(48, nx));
-      py[i] = Math.min(maxY, Math.max(48, ny));
+      pos.set((connected[i] as { id: string }).id, { x: px[i] as number, y: py[i] as number });
     }
   }
-  for (let i = 0; i < n; i++) {
-    pos.set((nodes[i] as { id: string }).id, { x: px[i] as number, y: py[i] as number });
+
+  // 2. Arrange orphan nodes in an evenly-spaced grid band so labels never overlap or jam borders.
+  if (hasOrphans) {
+    const cols = Math.max(4, Math.min(orphans.length, Math.floor((width - 2 * padX) / 132)));
+    const rows = Math.ceil(orphans.length / cols);
+    const cellW = (width - 2 * padX) / Math.max(1, cols);
+    const startY = connected.length === 0 ? Math.max(padY, (height - rows * 60) / 2) : mainH + 12;
+    const availH = Math.max(rows * 32, height - startY - 48);
+    const cellH = Math.min(64, availH / Math.max(1, rows));
+    orphans.forEach((node, idx) => {
+      const col = idx % cols;
+      const row = Math.floor(idx / cols);
+      pos.set(node.id, {
+        x: Math.min(width - 48, Math.max(48, padX + cellW * (col + 0.5))),
+        y: Math.min(height - 48, Math.max(48, startY + cellH * (row + 0.5))),
+      });
+    });
   }
   return pos;
 }
