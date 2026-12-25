@@ -272,3 +272,44 @@ export const menuDanger =
 /** The ⋯ trigger of a card's menu. */
 export const menuTrigger =
   "flex h-8 w-8 cursor-pointer list-none items-center justify-center rounded-md text-stone-500 hover:bg-stone-100 hover:text-stone-900 [&::-webkit-details-marker]:hidden";
+
+/** Square icon button without horizontal padding collisions (safe with h-8/h-9 w-8/w-9). */
+export function iconButton(active = false, size: "sm" | "md" = "md", extra = "") {
+  return cx(
+    "inline-flex shrink-0 cursor-pointer items-center justify-center rounded-lg transition-colors",
+    "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand",
+    "disabled:pointer-events-none disabled:opacity-50",
+    size === "sm" ? "h-8 w-8" : "h-9 w-9",
+    active ? "bg-brand-soft text-brand-strong" : "text-stone-700 hover:bg-stone-100",
+    extra,
+  );
+}
+
+/** Instant hover/focus tooltip (replaces slow native title tooltips on icon toolbars). */
+export function Tip({
+  label,
+  align = "center",
+  children,
+}: {
+  label: string;
+  align?: "start" | "center" | "end";
+  children: ReactNode;
+}) {
+  const pos =
+    align === "start" ? "start-0" : align === "end" ? "end-0" : "left-1/2 -translate-x-1/2";
+  return (
+    <span className="group/tip relative inline-flex shrink-0">
+      {children}
+      <span
+        role="tooltip"
+        className={cx(
+          "pointer-events-none invisible absolute top-full z-50 mt-2 rounded-md border border-stone-800 bg-stone-900 px-2 py-1 text-xs font-medium whitespace-nowrap text-stone-50 opacity-0 shadow-lg transition-opacity duration-75",
+          "group-focus-within/tip:visible group-focus-within/tip:opacity-100 group-hover/tip:visible group-hover/tip:opacity-100",
+          pos,
+        )}
+      >
+        {label}
+      </span>
+    </span>
+  );
+}

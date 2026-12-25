@@ -1,14 +1,29 @@
 "use client";
 // Unified split-button `[ + New board | ▾ ]` replacing 4 cluttered toolbar buttons.
 // Shows immediate inline loading feedback and prevents duplicate double-click creation.
-import { ChevronDown, FileText, Folder, Loader2, Plus } from "lucide-react";
+import { ChevronDown, FileText, Folder, LayoutTemplate, Loader2, Plus } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { DOC_TEMPLATES } from "../../../lib/doc-templates.ts";
 import { button, cx, inputClass } from "../../ui.tsx";
 import { createFolder } from "../actions.ts";
 
-export function NewItemMenu({ spaceId, folderId }: { spaceId: string; folderId: string | null }) {
+export type BoardTemplateMeta = {
+  id: string;
+  name: string;
+  description: string;
+  custom?: boolean;
+};
+
+export function NewItemMenu({
+  spaceId,
+  folderId,
+  boardTemplates = [],
+}: {
+  spaceId: string;
+  folderId: string | null;
+  boardTemplates?: BoardTemplateMeta[];
+}) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
@@ -39,15 +54,19 @@ export function NewItemMenu({ spaceId, folderId }: { spaceId: string; folderId: 
     };
   }, [open]);
 
-  const createBoardFast = async () => {
+  const createBoardFast = async (templateId?: string) => {
     if (busy) return;
-    setBusy("board");
+    setBusy(templateId ? `board:${templateId}` : "board");
     setError(null);
     try {
       const res = await fetch("/api/scenes", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ spaceId, collectionId: folderId }),
+        body: JSON.stringify({
+          spaceId,
+          collectionId: folderId,
+          ...(templateId ? { templateId } : {}),
+        }),
       });
       if (!res.ok) throw new Error(`Failed (${res.status})`);
       const data = (await res.json()) as { id: string };
@@ -141,7 +160,7 @@ export function NewItemMenu({ spaceId, folderId }: { spaceId: string; folderId: 
         <div
           role="menu"
           data-testid="new-item-dropdown"
-          className="absolute end-0 top-full z-40 mt-1.5 w-72 overflow-hidden rounded-xl border border-stone-200 bg-surface p-1.5 shadow-lg"
+          className="absolute end-0 top-full z-40 mt-1.5 max-h-[75vh] w-80 overflow-y-auto rounded-xl border border-stone-200 bg-surface p-1.5 shadow-lg"
         >
           <button
             type="button"
@@ -197,6 +216,53 @@ export function NewItemMenu({ spaceId, folderId }: { spaceId: string; folderId: 
               <Folder className="h-4 w-4 text-amber-600" aria-hidden />
               <span className="font-medium">New folder</span>
             </button>
+          )}
+
+          {boardTemplates.length > 0 && (
+            <>
+              <div className="my-1.5 h-px bg-stone-100" />
+              <div className="px-2.5 py-1 text-[11px] font-medium text-stone-400">
+                Board templates
+              </div>
+              {boardTemplates.map((tpl) => {
+                const isThis = busy === `board:${tpl.id}`;
+                return (
+                  <button
+                    key={tpl.id}
+                    type="button"
+                    role="menuitem"
+                    data-testid={`board-template-${tpl.id}`}
+                    disabled={busy !== null}
+                    onClick={() => void createBoardFast(tpl.id)}
+                    className="flex w-full cursor-pointer items-start gap-2.5 rounded-lg px-2.5 py-1.5 text-start hover:bg-stone-100 disabled:opacity-60"
+                  >
+                    {isThis ? (
+                      <Loader2 className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin text-brand" />
+                    ) : (
+                      <LayoutTemplate
+                        className="mt-0.5 h-3.5 w-3.5 shrink-0 text-brand"
+                        aria-hidden
+                      />
+                    )}
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-center gap-1.5 text-xs font-medium text-stone-900">
+                        <span className="truncate">
+                          {isThis ? `Creating ${tpl.name}…` : tpl.name}
+                        </span>
+                        {tpl.custom && (
+                          <span className="shrink-0 rounded bg-brand-soft px-1 py-0.5 text-[10px] text-brand-strong">
+                            Custom
+                          </span>
+                        )}
+                      </span>
+                      <span className="block truncate text-[11px] text-stone-500">
+                        {tpl.description}
+                      </span>
+                    </span>
+                  </button>
+                );
+              })}
+            </>
           )}
 
           <div className="my-1.5 h-px bg-stone-100" />

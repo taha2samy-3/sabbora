@@ -39,7 +39,7 @@ import { BookmarkButton } from "../../bookmark-button.tsx";
 import { CommandSearch } from "../../command-search.tsx";
 import { ShareButton } from "../../share/share-dialog.tsx";
 import { renameBoard } from "../../spaces/actions.ts";
-import { button, initials } from "../../ui.tsx";
+import { button, iconButton, initials, Tip } from "../../ui.tsx";
 import { BacklinksPanel } from "./backlinks-panel.tsx";
 import { goToElement } from "./board-links.ts";
 import { CommentsPanel } from "./comments/comments-panel.tsx";
@@ -689,15 +689,16 @@ export function BoardEditor(props: Props) {
 
   return (
     <div className="flex h-dvh flex-col">
-      <header className="flex h-12 shrink-0 items-center gap-3 border-b border-stone-200 bg-surface ps-2 pe-3 text-sm">
-        <Link
-          href={props.backHref}
-          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-stone-500 hover:bg-stone-100 hover:text-stone-900"
-          aria-label="Back to boards"
-          title="Back"
-        >
-          <ArrowLeft className="h-4 w-4" aria-hidden />
-        </Link>
+      <header className="flex h-14 shrink-0 items-center gap-3 border-b border-stone-200 bg-surface ps-3 pe-4 text-[15px]">
+        <Tip label="Back to boards" align="start">
+          <Link
+            href={props.backHref}
+            className={iconButton(false, "md", "text-stone-500 hover:text-stone-900")}
+            aria-label="Back to boards"
+          >
+            <ArrowLeft className="h-5 w-5" aria-hidden />
+          </Link>
+        </Tip>
 
         {/* where the board lives › its title */}
         <nav className="flex min-w-0 flex-1 items-center gap-1" aria-label="Breadcrumb">
@@ -705,11 +706,11 @@ export function BoardEditor(props: Props) {
             <span key={c.href} className="hidden min-w-0 shrink items-center gap-1 md:flex">
               <Link
                 href={c.href}
-                className="truncate rounded-md px-1.5 py-1 text-stone-500 hover:bg-stone-100 hover:text-stone-900"
+                className="truncate rounded-md px-2 py-1 text-stone-500 hover:bg-stone-100 hover:text-stone-900"
               >
                 {c.label}
               </Link>
-              <ChevronRight className="h-3.5 w-3.5 shrink-0 text-stone-300" aria-hidden />
+              <ChevronRight className="h-4 w-4 shrink-0 text-stone-300" aria-hidden />
             </span>
           ))}
           {canEdit ? (
@@ -729,24 +730,27 @@ export function BoardEditor(props: Props) {
                 }}
                 maxLength={200}
                 required
+                dir="auto"
                 aria-label="Board title"
                 title="Rename board"
-                className="max-w-[28rem] min-w-24 truncate rounded-md border border-transparent px-1.5 py-1 font-semibold text-stone-900 outline-none [field-sizing:content] hover:border-stone-200 focus:border-brand focus:ring-3 focus:ring-brand/15"
+                className="max-w-[28rem] min-w-24 truncate rounded-md border border-transparent px-2 py-1 font-semibold text-stone-900 outline-none [field-sizing:content] hover:border-stone-200 focus:border-brand focus:ring-3 focus:ring-brand/15"
               />
               <Pencil
-                className="pointer-events-none ms-0.5 h-3.5 w-3.5 shrink-0 text-stone-400 opacity-0 transition-opacity group-hover:opacity-100"
+                className="pointer-events-none ms-1 h-4 w-4 shrink-0 text-stone-400 opacity-0 transition-opacity group-hover:opacity-100"
                 aria-hidden
               />
             </form>
           ) : (
-            <span className="truncate px-1.5 font-semibold text-stone-900">{title}</span>
+            <span dir="auto" className="truncate px-2 font-semibold text-stone-900">
+              {title}
+            </span>
           )}
           {!canEdit && (
             <span
-              className="ms-1 inline-flex shrink-0 items-center gap-1 rounded-full bg-stone-100 px-2 py-0.5 text-[11px] font-medium text-stone-600"
+              className="ms-1 inline-flex shrink-0 items-center gap-1 rounded-full bg-stone-100 px-2.5 py-0.5 text-xs font-medium text-stone-600"
               data-testid="role-badge"
             >
-              <Eye className="h-3 w-3" aria-hidden />
+              <Eye className="h-3.5 w-3.5" aria-hidden />
               {role === "commenter" ? "Can comment" : "View only"}
             </span>
           )}
@@ -755,16 +759,16 @@ export function BoardEditor(props: Props) {
         {/* save state */}
         {status !== "readonly" && (
           <span
-            className={`flex shrink-0 items-center gap-1.5 text-xs ${statusColor[status]}`}
+            className={`flex shrink-0 items-center gap-1.5 text-sm ${statusColor[status]}`}
             title={status === "saved" ? "All changes saved" : undefined}
           >
-            {status === "saved" && <CloudCheck className="h-4 w-4" aria-hidden />}
-            {status === "saving" && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />}
+            {status === "saved" && <CloudCheck className="h-[18px] w-[18px]" aria-hidden />}
+            {status === "saving" && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}
             {status === "unsaved" && (
-              <span className="h-1.5 w-1.5 rounded-full bg-amber-500" aria-hidden />
+              <span className="h-2 w-2 rounded-full bg-amber-500" aria-hidden />
             )}
             {(status === "error" || status === "conflict") && (
-              <TriangleAlert className="h-3.5 w-3.5" aria-hidden />
+              <TriangleAlert className="h-4 w-4" aria-hidden />
             )}
             <span role="status" data-testid="save-status" className="hidden sm:inline">
               {statusLabel[status]}
@@ -825,13 +829,10 @@ export function BoardEditor(props: Props) {
                 className={button(
                   live.spotlight ? "primary" : "ghost",
                   "sm",
-                  "h-7 gap-1 px-2 text-[11px]",
+                  "h-8 gap-1.5 px-2.5 text-xs",
                 )}
               >
-                <Radio
-                  className={`h-3.5 w-3.5 ${live.spotlight ? "animate-pulse" : ""}`}
-                  aria-hidden
-                />
+                <Radio className={`h-4 w-4 ${live.spotlight ? "animate-pulse" : ""}`} aria-hidden />
                 <span className="hidden md:inline">
                   {live.spotlight ? "Spotlighting" : "Follow me"}
                 </span>
@@ -855,7 +856,7 @@ export function BoardEditor(props: Props) {
                           : `Follow ${p.name}`
                     }
                     aria-pressed={isFollowed}
-                    className={`relative flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-[10px] font-semibold text-white ring-2 transition-transform hover:z-10 hover:scale-105 ${
+                    className={`relative flex h-8 w-8 cursor-pointer items-center justify-center rounded-full text-xs font-semibold text-white ring-2 transition-transform hover:z-10 hover:scale-105 ${
                       isFollowed ? "z-10 ring-brand" : "ring-surface"
                     }`}
                     style={{ background: p.color }}
@@ -871,7 +872,7 @@ export function BoardEditor(props: Props) {
                 );
               })}
               {others.length > 5 && (
-                <span className="flex h-7 w-7 items-center justify-center rounded-full bg-stone-200 text-[10px] font-semibold text-stone-700 ring-2 ring-surface">
+                <span className="flex h-8 w-8 items-center justify-center rounded-full bg-stone-200 text-xs font-semibold text-stone-700 ring-2 ring-surface">
                   +{others.length - 5}
                 </span>
               )}
@@ -879,7 +880,7 @@ export function BoardEditor(props: Props) {
           </div>
         )}
 
-        <span className="h-5 w-px shrink-0 bg-stone-200" aria-hidden />
+        <span className="h-6 w-px shrink-0 bg-stone-200" aria-hidden />
 
         <CommandSearch
           compact
@@ -894,67 +895,67 @@ export function BoardEditor(props: Props) {
             else if (url !== `/s/${sceneId}`) router.push(url);
           }}
         />
-        <BookmarkButton kind="board" targetId={sceneId} label={title} spaceId={props.spaceId} />
-        <button
-          type="button"
-          data-testid="workshop-toggle"
-          aria-pressed={workshopOpen}
-          aria-label="Workshop timer and voting"
-          title="Workshop timer, voting, and reactions"
-          onClick={() => setWorkshopOpen((v) => !v)}
-          className={button(
-            "ghost",
-            "sm",
-            `h-8 w-8 p-0 ${workshopOpen ? "bg-brand-soft text-brand-strong hover:bg-brand-soft" : ""}`,
-          )}
-        >
-          <Timer className="h-4 w-4" aria-hidden />
-        </button>
+        <BookmarkButton
+          kind="board"
+          targetId={sceneId}
+          label={title}
+          spaceId={props.spaceId}
+          className="h-9 w-9 px-0 py-0 [&_svg]:h-[18px] [&_svg]:w-[18px]"
+        />
+        <Tip label="Workshop timer, voting & reactions" align="end">
+          <button
+            type="button"
+            data-testid="workshop-toggle"
+            aria-pressed={workshopOpen}
+            aria-label="Workshop timer and voting"
+            onClick={() => setWorkshopOpen((v) => !v)}
+            className={iconButton(workshopOpen, "md")}
+          >
+            <Timer className="h-[18px] w-[18px]" aria-hidden />
+          </button>
+        </Tip>
         <BoardActionsMenu sceneId={sceneId} canEdit={canEdit} canShare={props.canShare} />
-        <button
-          type="button"
-          data-testid="split-doc-toggle"
-          aria-pressed={splitOpen}
-          aria-label={splitOpen ? "Close side-by-side doc" : "Open doc beside canvas"}
-          title="Open a document beside this board (Split View)"
-          onClick={() => setSplitOpen((v) => !v)}
-          className={button(
-            "ghost",
-            "sm",
-            `h-8 w-8 p-0 ${splitOpen ? "bg-brand-soft text-brand-strong hover:bg-brand-soft" : ""}`,
-          )}
+        <Tip
+          label={splitOpen ? "Close side-by-side doc" : "Open doc beside canvas (Split View)"}
+          align="end"
         >
-          <BookOpenText className="h-4 w-4" aria-hidden />
-        </button>
-        <button
-          type="button"
-          data-testid="sidebar-toggle"
-          // Excalidraw keeps its sidebar open when a click lands on a .sidebar-trigger
-          aria-pressed={sidebarTab !== null}
-          aria-label={sidebarTab ? "Close sidebar" : "Open sidebar"}
-          title="Library, comments, notes and search (Alt+L, Alt+C, Alt+N, Ctrl+F)"
-          onClick={() => openSidebar(sidebarTab ? null : lastTab.current)}
-          className={button(
-            "ghost",
-            "sm",
-            `sidebar-trigger relative ${sidebarTab ? "bg-brand-soft text-brand-strong hover:bg-brand-soft" : ""}`,
-          )}
-        >
-          <PanelRight className="h-4 w-4" aria-hidden />
-          {noteCount + commentCount ? (
-            <span
-              className="absolute -top-1 -end-1 min-w-4 rounded-full bg-brand px-1 text-center text-[10px] leading-4 text-white"
-              title={`${commentCount} open comments, ${noteCount} notes`}
-            >
-              {noteCount + commentCount}
-            </span>
-          ) : null}
-        </button>
+          <button
+            type="button"
+            data-testid="split-doc-toggle"
+            aria-pressed={splitOpen}
+            aria-label={splitOpen ? "Close side-by-side doc" : "Open doc beside canvas"}
+            onClick={() => setSplitOpen((v) => !v)}
+            className={iconButton(splitOpen, "md")}
+          >
+            <BookOpenText className="h-[18px] w-[18px]" aria-hidden />
+          </button>
+        </Tip>
+        <Tip label="Sidebar: Library, comments, notes & search (Alt+L/C/N)" align="end">
+          <button
+            type="button"
+            data-testid="sidebar-toggle"
+            // Excalidraw keeps its sidebar open when a click lands on a .sidebar-trigger
+            aria-pressed={sidebarTab !== null}
+            aria-label={sidebarTab ? "Close sidebar" : "Open sidebar"}
+            onClick={() => openSidebar(sidebarTab ? null : lastTab.current)}
+            className={iconButton(sidebarTab !== null, "md", "sidebar-trigger relative")}
+          >
+            <PanelRight className="h-[18px] w-[18px]" aria-hidden />
+            {noteCount + commentCount ? (
+              <span
+                className="absolute -top-1 -end-1 min-w-[18px] rounded-full bg-brand px-1 text-center text-[11px] leading-[18px] text-white"
+                title={`${commentCount} open comments, ${noteCount} notes`}
+              >
+                {noteCount + commentCount}
+              </span>
+            ) : null}
+          </button>
+        </Tip>
         {props.canShare && (
           <ShareButton
             target={{ kind: "scene", id: sceneId }}
-            icon={<Share2 className="h-3.5 w-3.5" aria-hidden />}
-            className={button("primary", "sm")}
+            icon={<Share2 className="h-4 w-4" aria-hidden />}
+            className={button("primary", "md")}
           />
         )}
       </header>
@@ -998,35 +999,35 @@ export function BoardEditor(props: Props) {
                     title="Comments (Alt+C)"
                     data-testid="sidebar-tab-comments"
                   >
-                    <MessageCircle className="h-4 w-4" aria-hidden />
+                    <MessageCircle className="h-[18px] w-[18px]" aria-hidden />
                   </mod.Sidebar.TabTrigger>
                   <mod.Sidebar.TabTrigger
                     tab="notes"
                     title="Notes (Alt+N)"
                     data-testid="sidebar-tab-notes"
                   >
-                    <StickyNote className="h-4 w-4" aria-hidden />
+                    <StickyNote className="h-[18px] w-[18px]" aria-hidden />
                   </mod.Sidebar.TabTrigger>
                   <mod.Sidebar.TabTrigger
                     tab="presentation"
                     title="Presentation"
                     data-testid="sidebar-tab-presentation"
                   >
-                    <MonitorPlay className="h-4 w-4" aria-hidden />
+                    <MonitorPlay className="h-[18px] w-[18px]" aria-hidden />
                   </mod.Sidebar.TabTrigger>
                   <mod.Sidebar.TabTrigger
                     tab="history"
                     title="Version history"
                     data-testid="sidebar-tab-history"
                   >
-                    <History className="h-4 w-4" aria-hidden />
+                    <History className="h-[18px] w-[18px]" aria-hidden />
                   </mod.Sidebar.TabTrigger>
                   <mod.Sidebar.TabTrigger
                     tab="layers"
                     title="Layers"
                     data-testid="sidebar-tab-layers"
                   >
-                    <Layers className="h-4 w-4" aria-hidden />
+                    <Layers className="h-[18px] w-[18px]" aria-hidden />
                   </mod.Sidebar.TabTrigger>
                 </mod.DefaultSidebar.TabTriggers>
                 <mod.Sidebar.Tab tab="notes" className="sab-notes-tab">

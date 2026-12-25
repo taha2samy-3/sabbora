@@ -16,10 +16,10 @@ type Segment =
   | { kind: "html"; html: string; key: string }
   | { kind: "embed"; embed: DocTransclusion; key: string };
 
-function splitSegments(md: string): Segment[] {
+function splitSegments(md: string, dir: "auto" | "rtl" | "ltr"): Segment[] {
   const embeds = extractTransclusions(md);
   if (!embeds.length) {
-    return [{ kind: "html", html: markdownToHtml(md, "auto", { alerts: true }), key: "full" }];
+    return [{ kind: "html", html: markdownToHtml(md, dir, { alerts: true }), key: "full" }];
   }
   const out: Segment[] = [];
   let cursor = 0;
@@ -31,7 +31,7 @@ function splitSegments(md: string): Segment[] {
     if (before.trim()) {
       out.push({
         kind: "html",
-        html: markdownToHtml(before, "auto", { alerts: true }),
+        html: markdownToHtml(before, dir, { alerts: true }),
         key: `md-${cursor}`,
       });
     }
@@ -42,7 +42,7 @@ function splitSegments(md: string): Segment[] {
   if (tail.trim()) {
     out.push({
       kind: "html",
-      html: markdownToHtml(tail, "auto", { alerts: true }),
+      html: markdownToHtml(tail, dir, { alerts: true }),
       key: `md-${cursor}`,
     });
   }
@@ -54,16 +54,18 @@ export function DocPreview({
   md,
   canEdit,
   dark,
+  dir = "auto",
   onChangeMd,
 }: {
   sceneId: string;
   md: string;
   canEdit: boolean;
   dark: boolean;
+  dir?: "auto" | "rtl" | "ltr";
   onChangeMd?: (next: string) => void;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
-  const segments = useMemo(() => splitSegments(md), [md]);
+  const segments = useMemo(() => splitSegments(md, dir), [md, dir]);
   const [folded, setFolded] = useState<Set<string>>(() => new Set());
   const [headingCount, setHeadingCount] = useState(0);
 
@@ -227,6 +229,7 @@ export function DocPreview({
     // biome-ignore lint/a11y/useKeyWithClickEvents: native checkboxes and fold buttons handle keyboard events
     <article
       ref={containerRef}
+      dir={dir === "auto" ? undefined : dir}
       onClick={onClick}
       data-testid="doc-preview"
       className="note-md sab-doc-prose mx-auto w-full max-w-[78ch] px-6 py-8 text-[15px] leading-relaxed text-stone-800"
