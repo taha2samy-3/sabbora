@@ -14,6 +14,7 @@ import {
   FileCode2,
   ListTree,
   Loader2,
+  MonitorPlay,
   Scissors,
   Share2,
   SlidersHorizontal,
@@ -31,6 +32,7 @@ import { button, cx, iconButton, inputClass, selectSmClass, Tip } from "../../ui
 import { DocLinksWidget } from "./doc-links-widget.tsx";
 import { DocPreview } from "./doc-preview.tsx";
 import { SmartRelatedWidget } from "./related-widget.tsx";
+import { VoiceNoteButton } from "./voice-note-button.tsx";
 
 type ViewMode = "edit" | "split" | "read";
 type SaveState = "saved" | "unsaved" | "saving" | "conflict" | "error" | "readonly";
@@ -269,6 +271,24 @@ export function DocEditor({
           </div>
         )}
 
+        {canEdit && (
+          <VoiceNoteButton
+            sceneId={sceneId}
+            onUploaded={(url) => {
+              setMd((prev) => `${prev.trimEnd()}\n\n[Voice note](${url})\n`);
+              scheduleSave();
+            }}
+          />
+        )}
+        <Tip label="Present as Markdown slides" align="end">
+          <Link
+            href={`/d/${sceneId}/slides`}
+            className={iconButton(false, "md")}
+            aria-label="Present slides"
+          >
+            <MonitorPlay className="h-[18px] w-[18px]" aria-hidden />
+          </Link>
+        </Tip>
         {canEdit && (
           <Tip label="Save checkpoint snapshot" align="end">
             <button

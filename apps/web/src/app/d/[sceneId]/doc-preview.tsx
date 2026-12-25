@@ -10,7 +10,10 @@ import {
   extractTransclusions,
   slugifyHeading,
 } from "../../../lib/doc-core.ts";
+import { extractFootnotes, stripFoldableCalloutMarkers } from "../../../lib/doc-extras.ts";
 import { EmbedCard } from "./embed-card.tsx";
+
+const AUDIO_LINK_RE = /\/api\/scenes\/scn_[0-9a-z]{20}\/audio\/[a-z0-9_]+/g;
 
 type Segment =
   | { kind: "html"; html: string; key: string }
@@ -19,7 +22,13 @@ type Segment =
 function splitSegments(md: string, dir: "auto" | "rtl" | "ltr"): Segment[] {
   const embeds = extractTransclusions(md);
   if (!embeds.length) {
-    return [{ kind: "html", html: markdownToHtml(md, dir, { alerts: true }), key: "full" }];
+    return [
+      {
+        kind: "html",
+        html: markdownToHtml(stripFoldableCalloutMarkers(md), dir, { alerts: true }),
+        key: "full",
+      },
+    ];
   }
   const out: Segment[] = [];
   let cursor = 0;
@@ -31,7 +40,7 @@ function splitSegments(md: string, dir: "auto" | "rtl" | "ltr"): Segment[] {
     if (before.trim()) {
       out.push({
         kind: "html",
-        html: markdownToHtml(before, dir, { alerts: true }),
+        html: markdownToHtml(stripFoldableCalloutMarkers(before), dir, { alerts: true }),
         key: `md-${cursor}`,
       });
     }
@@ -42,7 +51,7 @@ function splitSegments(md: string, dir: "auto" | "rtl" | "ltr"): Segment[] {
   if (tail.trim()) {
     out.push({
       kind: "html",
-      html: markdownToHtml(tail, dir, { alerts: true }),
+      html: markdownToHtml(stripFoldableCalloutMarkers(tail), dir, { alerts: true }),
       key: `md-${cursor}`,
     });
   }
@@ -66,6 +75,8 @@ export function DocPreview({
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const segments = useMemo(() => splitSegments(md, dir), [md, dir]);
+  const footnotes = useMemo(() => extractFootnotes(md), [md]);
+  const audioUrls = useMemo(() => [...new Set(md.match(AUDIO_LINK_RE) ?? [])], [md]);
   const [folded, setFolded] = useState<Set<string>>(() => new Set());
   const [headingCount, setHeadingCount] = useState(0);
 
@@ -269,6 +280,34 @@ export function DocPreview({
             dangerouslySetInnerHTML={{ __html: seg.html }}
           />
         ),
+      )}
+      {audioUrls.length > 0 && (
+        <section className="mt-6 space-y-2 border-t border-stone-200 pt-4">
+          <p className="text-[11px] font-semibold tracking-wide text-stone-400 uppercase">
+            Voice notes
+          </p>
+          {audioUrls.map((url) => (
+            // biome-ignore lint/a11y/useMediaCaption: user-recorded voice note memo
+            <audio key={url} controls src={url} className="w-full" />
+          ))}
+        </section>
+      )}
+      {footnotes.length > 0 && (
+        <section
+          data-testid="doc-footnotes"
+          className="mt-6 border-t border-stone-200 pt-4 text-xs text-stone-600"
+        >
+          <p className="mb-2 text-[11px] font-semibold tracking-wide text-stone-400 uppercase">
+            Footnotes
+          </p>
+          <ol className="space-y-1">
+            {footnotes.map((fn) => (
+              <li key={fn.id}>
+                <span className="font-semibold text-stone-800">[{fn.id}]</span> {fn.text}
+              </li>
+            ))}
+          </ol>
+        </section>
       )}
     </article>
   );
