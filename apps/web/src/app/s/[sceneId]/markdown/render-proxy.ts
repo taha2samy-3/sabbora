@@ -4,7 +4,11 @@
 // threshold, we rasterize it once into a DPR-capped, decode-verified PNG data URL stored in a
 // bounded LRU cache. The lossless Markdown source remains intact in element customData.
 
-export const PROXY_SVG_BYTES = 100_000;
+// Normal Markdown block SVGs embed self-hosted Arabic/Latin fonts (~150–300 KB), so keep the
+// threshold well above font overhead: normal blocks stay crisp vector SVGs (and keep their XML
+// intact in SeaweedFS for exports & font inspection). Only oversized blocks trigger a DPR-capped
+// PNG proxy to guard against Chromium's gray texture box (BUG-10) and massive zoom lag (BUG-9).
+export const PROXY_SVG_BYTES = 1_000_000;
 export const PROXY_PIXEL_AREA = 1_500_000;
 export const MAX_PROXY_EDGE = 2048;
 export const MAX_PROXY_AREA = 4_000_000;

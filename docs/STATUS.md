@@ -122,4 +122,4 @@ Releases: v0.1.0, v0.2.0, v0.3.0, v0.4.0 (images and Helm chart on GHCR, created
 | ID | Issue | Status |
 |---|---|---|
 | BUG-10 | A large Markdown block (1734×3132) rendered as a gray rectangle instead of its content | Guarded in PR #8: dimensions clamped `<= 2048 px` / `<= 4 MP` + `img.decode()` verification + `1×` DPR retry ([ADR 0044](decisions/0044-phase-a-ui-perf-followme.md)) |
-| BUG-9 | Zooming a large Markdown block is sluggish (~280ms per step) | Improved in PR #8: heavy SVGs rasterized once into DPR-capped PNG proxy inside 64 MB LRU cache ([ADR 0044](decisions/0044-phase-a-ui-perf-followme.md)); re-measure at 4× CPU throttle |
+| BUG-9 | Zooming a large Markdown block is sluggish (~280ms per step) | Improved in PR #8: oversized SVGs (`>= 1 MB`, `>= 1.5M px`, or `> 2048 px`) rasterize once into a DPR-capped PNG proxy inside 64 MB LRU cache while normal font-embedded blocks stay crisp SVG ([ADR 0044](decisions/0044-phase-a-ui-perf-followme.md)); re-measure at 4× CPU throttle |

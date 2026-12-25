@@ -8,9 +8,11 @@ import {
 } from "./render-proxy.ts";
 
 describe("render-proxy", () => {
-  it("triggers bitmap proxy for heavy SVGs or oversized dimensions", () => {
+  it("keeps normal font-embedded SVGs vector and proxies only oversized blocks", () => {
     expect(shouldUseBitmapProxy(12_000, 500, 400)).toBe(false);
-    expect(shouldUseBitmapProxy(120_000, 500, 400)).toBe(true);
+    // Regression: Arabic/Latin embedded fonts make small cards ~150-300 KB — must stay SVG
+    expect(shouldUseBitmapProxy(250_000, 640, 320)).toBe(false);
+    expect(shouldUseBitmapProxy(1_200_000, 500, 400)).toBe(true);
     expect(shouldUseBitmapProxy(20_000, 1200, 1400)).toBe(true);
     expect(shouldUseBitmapProxy(5_000, 2400, 300)).toBe(true);
   });

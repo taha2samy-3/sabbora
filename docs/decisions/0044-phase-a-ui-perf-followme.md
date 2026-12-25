@@ -28,7 +28,7 @@
 
 ### 3. Hybrid bitmap proxy cache (`BUG-9` / `BUG-10`) and overlay perf
 - Add `apps/web/src/app/s/[sceneId]/markdown/render-proxy.ts`:
-  - Trigger rasterization when a rendered Markdown SVG is `>= 100 KB` or its pixel area is `>= 1.5M px` (or either edge exceeds `2048 px`).
+  - Trigger rasterization only when a rendered Markdown SVG exceeds font overhead (`>= 1 MB`) or its pixel area is `>= 1.5M px` (or either edge exceeds `2048 px`). Normal blocks stay lossless vector SVGs with embedded fonts intact.
   - Cap proxy dimensions at `min(2, devicePixelRatio)`, `MAX_PROXY_EDGE = 2048`, and `MAX_PROXY_AREA = 4_000_000` preserving aspect ratio.
   - Verify `img.decode()` both before and after drawing to PNG (`BUG-10` gray rectangle guard), retry once at `1×` DPR on failure, and fall back to the original SVG if rasterization fails.
   - Cache proxies in a bounded `64 MB` `LruByteCache`, and re-check `renderSeq` after rasterization so stale renders never overwrite newer ones.
