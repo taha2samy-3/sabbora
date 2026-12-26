@@ -77,6 +77,7 @@ export function DocPreview({
   const audioUrls = useMemo(() => [...new Set(md.match(AUDIO_LINK_RE) ?? [])], [md]);
   const [folded, setFolded] = useState<Set<string>>(() => new Set());
   const [headingCount, setHeadingCount] = useState(0);
+  const scrolledTaskRef = useRef(false);
 
   // Add stable heading IDs for ToC links + foldable H1-H3 toggles + hydrate ```mermaid blocks
   useEffect(() => {
@@ -142,6 +143,34 @@ export function DocPreview({
       box.dataset.taskIndex = String(idx);
     });
 
+    // Jump & briefly highlight target task when opened via /d/[sceneId]?task=<idx> from /tasks.
+    if (!scrolledTaskRef.current && window.location.pathname === `/d/${sceneId}`) {
+      const rawTask = new URLSearchParams(window.location.search).get("task");
+      const taskIdx = rawTask !== null ? Number.parseInt(rawTask, 10) : Number.NaN;
+      if (Number.isInteger(taskIdx) && taskIdx >= 0) {
+        const targetBox = boxes[taskIdx];
+        if (targetBox) {
+          scrolledTaskRef.current = true;
+          const row = targetBox.closest("li") ?? targetBox;
+          row.scrollIntoView({ behavior: "smooth", block: "center" });
+          const prevTransition = row.style.transition;
+          const prevBg = row.style.background;
+          const prevRadius = row.style.borderRadius;
+          const prevOutline = row.style.outline;
+          row.style.transition = "background 300ms ease, outline-color 300ms ease";
+          row.style.background = "var(--color-brand-soft)";
+          row.style.borderRadius = "6px";
+          row.style.outline = "2px solid var(--color-brand)";
+          window.setTimeout(() => {
+            row.style.background = prevBg;
+            row.style.outline = prevOutline;
+            row.style.borderRadius = prevRadius;
+            row.style.transition = prevTransition;
+          }, 2400);
+        }
+      }
+    }
+
     let cancelled = false;
     const mermaidBlocks = root.querySelectorAll<HTMLElement>("pre > code.language-mermaid");
     for (const code of mermaidBlocks) {
@@ -179,7 +208,7 @@ export function DocPreview({
     return () => {
       cancelled = true;
     };
-  }, [segments, canEdit, dark, folded]);
+  }, [segments, canEdit, dark, folded, sceneId]);
 
   // Unfold automatically when navigating to a #heading hash link (e.g. from ToC outline).
   useEffect(() => {
