@@ -62,12 +62,16 @@ export async function searchPeople(db: DbLike, person: Person, q: string): Promi
     .where(
       and(
         eq(schema.users.status, "active"),
-        ne(schema.users.id, person.id),
         allowGuests ? undefined : ne(schema.users.instanceRole, "guest"),
-        q ? ilike(schema.users.name, like) : undefined,
+        q ? or(ilike(schema.users.name, like), ilike(schema.users.email, like)) : undefined,
       ),
     )
-    .orderBy(schema.users.name)
+    .orderBy(sql`case when ${schema.users.id} = ${person.id} then 0 else 1 end`, schema.users.name)
     .limit(SHOWN);
-  return rows.map((u) => ({ kind: "person", id: u.id, label: u.name, detail: u.email }));
+  return rows.map((u) => ({
+    kind: "person",
+    id: u.id,
+    label: u.name,
+    detail: u.id === person.id ? `${u.email} (you)` : u.email,
+  }));
 }

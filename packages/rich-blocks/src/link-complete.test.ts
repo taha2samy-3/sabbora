@@ -7,6 +7,8 @@ describe("link completion", () => {
     expect(linkTrigger("[[")).toEqual({ kind: "board", query: "", from: 0 });
     expect(linkTrigger("ask @bo")).toEqual({ kind: "person", query: "bo", from: 4 });
     expect(linkTrigger("@")).toEqual({ kind: "person", query: "", from: 0 });
+    expect(linkTrigger("@@")).toEqual({ kind: "person", query: "", from: 0 });
+    expect(linkTrigger("task @@al")).toEqual({ kind: "person", query: "al", from: 5 });
     expect(linkTrigger("(@سارة")).toEqual({ kind: "person", query: "سارة", from: 1 });
     expect(linkTrigger("mail me a@b")).toBeNull();
     expect(linkTrigger("[[done]] then")).toBeNull();

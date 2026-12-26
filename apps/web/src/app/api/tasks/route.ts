@@ -38,7 +38,7 @@ export function GET() {
           tags,
           editable,
           updatedAt: r.updatedAt.toISOString(),
-          mine: taskAssignedToUser(t.assignees, user),
+          mine: taskAssignedToUser(t.assignees, user, t.assigneeIds),
           ...t,
         }));
     });

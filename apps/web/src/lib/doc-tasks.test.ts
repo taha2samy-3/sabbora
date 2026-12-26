@@ -1,6 +1,12 @@
 import { toggleTaskSafe } from "@sabbora/rich-blocks/markdown";
 import { describe, expect, it } from "vitest";
-import { appendDocTask, extractDocTasks, parseTaskMeta, taskAssignedToUser } from "./doc-tasks.ts";
+import {
+  appendDocTask,
+  extractDocTasks,
+  formatTaskDisplayText,
+  parseTaskMeta,
+  taskAssignedToUser,
+} from "./doc-tasks.ts";
 
 describe("extractDocTasks", () => {
   it("matches toggleTaskSafe on blockquotes, numbered parens, CRLF, and nested fences", () => {
@@ -38,17 +44,28 @@ describe("extractDocTasks", () => {
     expect(toggleTaskSafe(md, 99)).toEqual({ ok: false, reason: "not_found" });
   });
 
-  it("parses inline @assignee, due date, and priority metadata cleanly (ignoring emails)", () => {
+  it("parses inline @assignee, structured mention links, due date, and priority cleanly", () => {
     expect(parseTaskMeta("Fix login for user@example.com @alice @bob due:2026-12-30 #p1")).toEqual({
       assignees: ["alice", "bob"],
+      assigneeIds: [],
       dueDate: "2026-12-30",
       priority: 1,
     });
-    expect(parseTaskMeta("Follow up 📅 2027-01-05 ⏫")).toEqual({
-      assignees: [],
+    const structured = "Review PR [@Alice Admin](/u/usr_0123456789abcdefghij) due:2027-01-05 ⏫";
+    expect(parseTaskMeta(structured)).toEqual({
+      assignees: ["Alice Admin"],
+      assigneeIds: ["usr_0123456789abcdefghij"],
       dueDate: "2027-01-05",
       priority: 2,
     });
+    expect(formatTaskDisplayText(structured)).toBe("Review PR @Alice Admin due:2027-01-05 ⏫");
+    expect(
+      taskAssignedToUser(
+        ["Someone Renamed"],
+        { id: "usr_0123456789abcdefghij", name: "Alice Admin", email: "a@corp.local" },
+        ["usr_0123456789abcdefghij"],
+      ),
+    ).toBe(true);
     expect(taskAssignedToUser(["alice"], { name: "Alice Admin", email: "a@corp.local" })).toBe(
       true,
     );
