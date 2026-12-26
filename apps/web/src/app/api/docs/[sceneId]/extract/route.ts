@@ -2,7 +2,7 @@
 // and replace the body with an ![[doc:<newId>]] transclusion embed.
 import { schema } from "@sabbora/db";
 import { canEdit, newId } from "@sabbora/shared";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import type { NextRequest } from "next/server";
 import { z } from "zod";
 import { sceneForUser } from "../../../../../lib/access.ts";
@@ -19,7 +19,10 @@ import { reindexScene } from "../../../../../lib/search-index.ts";
 
 type Ctx = { params: Promise<{ sceneId: string }> };
 
-const bodySchema = z.object({ heading: z.string().trim().min(1).max(200) });
+const bodySchema = z.object({
+  heading: z.string().trim().min(1).max(200),
+  expectedVersion: z.number().int().positive().optional(),
+});
 
 export function POST(req: NextRequest, { params }: Ctx) {
   return handle(async () => {
@@ -44,6 +47,7 @@ export function POST(req: NextRequest, { params }: Ctx) {
     const parentProps = access.scene.properties ?? {};
     const inheritedTags = Array.isArray(parentProps.tags) ? parentProps.tags.map(String) : [];
 
+    let parentVersion = access.scene.version + 1;
     await db.transaction(async (tx) => {
       await tx.insert(schema.scenes).values({
         id: newDocId,
@@ -56,7 +60,7 @@ export function POST(req: NextRequest, { params }: Ctx) {
         createdBy: user.id,
         updatedBy: user.id,
       });
-      await tx
+      const updated = await tx
         .update(schema.scenes)
         .set({
           docMd: updatedParentMd,
@@ -64,14 +68,26 @@ export function POST(req: NextRequest, { params }: Ctx) {
           updatedAt: new Date(),
           updatedBy: user.id,
         })
-        .where(eq(schema.scenes.id, sceneId));
+        .where(
+          parsed.data.expectedVersion !== undefined
+            ? and(
+                eq(schema.scenes.id, sceneId),
+                eq(schema.scenes.version, parsed.data.expectedVersion),
+              )
+            : eq(schema.scenes.id, sceneId),
+        )
+        .returning({ version: schema.scenes.version });
+      if (updated.length === 0) {
+        throw new HttpError(409, "doc changed concurrently; reload and retry");
+      }
+      parentVersion = updated[0]?.version ?? parentVersion;
     });
 
     void reindexScene(db, newDocId).catch(() => undefined);
     void reindexScene(db, sceneId).catch(() => undefined);
 
     return Response.json(
-      { newDocId, title: extracted.title, parentDocMd: updatedParentMd },
+      { newDocId, title: extracted.title, parentDocMd: updatedParentMd, parentVersion },
       { status: 201 },
     );
   });

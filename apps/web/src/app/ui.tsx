@@ -130,9 +130,10 @@ export function Avatar({
 }: {
   name: string;
   group?: boolean;
-  size?: "sm" | "md";
+  size?: "sm" | "md" | "lg";
 }) {
-  const box = size === "sm" ? "h-6 w-6 text-[10px]" : "h-8 w-8 text-xs";
+  const box =
+    size === "sm" ? "h-6 w-6 text-[10px]" : size === "lg" ? "h-9 w-9 text-sm" : "h-8 w-8 text-xs";
   return (
     <span
       aria-hidden

@@ -13,7 +13,20 @@ import { boardImagePath } from "./images.ts";
 
 export const MAX_MARKDOWN_SOURCE = 100_000; // spec 00 §3
 
-const BLOCKS = new Set(["p", "h1", "h2", "h3", "h4", "h5", "h6", "li", "blockquote", "td", "th"]);
+const BLOCKS = new Set([
+  "p",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "li",
+  "blockquote",
+  "td",
+  "th",
+  "summary",
+]);
 
 export type TextDirection = "auto" | "ltr" | "rtl";
 
@@ -34,18 +47,28 @@ type AlertKind = keyof typeof ALERTS;
 
 /**
  * GitHub alerts: a blockquote starting with [!NOTE], [!TIP], [!IMPORTANT], [!WARNING] or [!CAUTION]
- * becomes a titled box (div.md-alert.md-alert-<kind>). Anything else stays a normal quote.
- * With `box` off (notes: the note's own level is its kind) the marker is dropped and it stays
- * a plain quote, so there is no "note inside a note".
+ * (optionally followed by `-` collapsed or `+` expanded and/or a custom title) becomes a titled
+ * box (`div.md-alert.md-alert-<kind>`, or interactive `details.md-alert` when foldable). Anything
+ * else stays a normal quote. With `box` off (notes: the note's own level is its kind) the marker
+ * is dropped and it stays a plain quote, so there is no "note inside a note".
  */
 function toAlert(quote: Element, box: boolean): boolean {
   const first = quote.children.find((c): c is Element => c.type === "element");
   const text = first?.tagName === "p" ? first.children[0] : undefined;
   if (!first || text?.type !== "text") return false;
-  const m = /^\s*\[!(note|tip|important|warning|caution)\][ \t]*\n?/i.exec(text.value);
+  const m = /^\s*\[!(note|tip|important|warning|caution)\]([+-])?[ \t]*/i.exec(text.value);
   if (!m) return false;
   const kind = (m[1] as string).toLowerCase() as AlertKind;
-  text.value = text.value.slice(m[0].length);
+  const fold = m[2] as "-" | "+" | undefined;
+  let customTitle = "";
+  if (fold === "-" || fold === "+") {
+    const rest = text.value.slice(m[0].length);
+    const nl = rest.indexOf("\n");
+    customTitle = (nl === -1 ? rest : rest.slice(0, nl)).trim();
+    text.value = nl === -1 ? "" : rest.slice(nl + 1);
+  } else {
+    text.value = text.value.slice(m[0].length).replace(/^\n/, "");
+  }
   // drop the line break remark-breaks left after the marker, and the paragraph if now empty
   if (!text.value && first.children[1]?.type === "element" && first.children[1].tagName === "br")
     first.children.splice(0, 2);
@@ -54,14 +77,29 @@ function toAlert(quote: Element, box: boolean): boolean {
     first.children.shift();
   if (first.children.length === 0) quote.children.splice(quote.children.indexOf(first), 1);
   if (!box) return false;
-  quote.tagName = "div";
-  quote.properties = { className: ["md-alert", `md-alert-${kind}`] };
-  quote.children.unshift({
-    type: "element",
-    tagName: "p",
-    properties: { className: ["md-alert-title"] },
-    children: [{ type: "text", value: ALERTS[kind] }],
-  });
+  const titleText = customTitle || ALERTS[kind];
+  if (fold === "-" || fold === "+") {
+    quote.tagName = "details";
+    quote.properties = {
+      className: ["md-alert", `md-alert-${kind}`, "md-alert-foldable"],
+      ...(fold === "+" ? { open: true } : {}),
+    };
+    quote.children.unshift({
+      type: "element",
+      tagName: "summary",
+      properties: { className: ["md-alert-title"] },
+      children: [{ type: "text", value: titleText }],
+    });
+  } else {
+    quote.tagName = "div";
+    quote.properties = { className: ["md-alert", `md-alert-${kind}`] };
+    quote.children.unshift({
+      type: "element",
+      tagName: "p",
+      properties: { className: ["md-alert-title"] },
+      children: [{ type: "text", value: titleText }],
+    });
+  }
   return true;
 }
 
@@ -209,15 +247,28 @@ export const looksLikeMarkdown = (text: string) => markdownScore(text) >= 0.6;
 
 /** GFM task markers outside fenced code, in document order (what renders as checkboxes) */
 const TASK = /^((?:[ \t]*>)*[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+)\[([ xX])\](?=[ \t]|$)/;
+const FENCE = /^(?:[ \t]*>)*[ \t]{0,3}(`{3,}|~{3,})/;
 
-/** Flip the `index`-th task checkbox of `source` ([ ] ↔ [x]); null if there is no such task. */
-export function toggleTask(source: string, index: number): string | null {
+export type ParsedTask = {
+  index: number;
+  done: boolean;
+  text: string;
+  lineIndex: number;
+};
+
+function scanTaskLines(source: string): {
+  lines: string[];
+  tasks: (ParsedTask & { prefix: string; mark: string; suffix: string })[];
+} {
   const lines = source.split("\n");
+  const tasks: (ParsedTask & { prefix: string; mark: string; suffix: string })[] = [];
   let fence: string | null = null;
-  let n = 0;
+  let index = 0;
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i] ?? "";
-    const f = line.match(/^(?:[ \t]*>)*[ \t]{0,3}(`{3,}|~{3,})/);
+    const raw = lines[i] ?? "";
+    const hasCr = raw.endsWith("\r");
+    const line = hasCr ? raw.slice(0, -1) : raw;
+    const f = line.match(FENCE);
     if (f?.[1]) {
       if (fence === null) fence = f[1];
       else if (f[1][0] === fence[0] && f[1].length >= fence.length) fence = null;
@@ -226,11 +277,57 @@ export function toggleTask(source: string, index: number): string | null {
     if (fence !== null) continue;
     const m = line.match(TASK);
     if (!m) continue;
-    if (n++ !== index) continue;
     const prefix = m[1] ?? "";
-    const mark = m[2] === " " ? "x" : " ";
-    lines[i] = `${prefix}[${mark}]${line.slice(prefix.length + 3)}`;
-    return lines.join("\n");
+    const mark = m[2] ?? " ";
+    const text = line.slice(prefix.length + 3).trim();
+    tasks.push({
+      index: index++,
+      done: mark.toLowerCase() === "x",
+      text,
+      lineIndex: i,
+      prefix,
+      mark,
+      suffix: hasCr ? "\r" : "",
+    });
   }
-  return null;
+  return { lines, tasks };
+}
+
+/** Single source of truth for extracting GFM tasks across Docs, Preview, and /tasks. */
+export function extractTasks(source: string): ParsedTask[] {
+  return scanTaskLines(source).tasks.map(({ index, done, text, lineIndex }) => ({
+    index,
+    done,
+    text,
+    lineIndex,
+  }));
+}
+
+/** Flip the `index`-th task checkbox of `source` ([ ] ↔ [x]); null if there is no such task. */
+export function toggleTask(source: string, index: number): string | null {
+  const res = toggleTaskSafe(source, index);
+  return res.ok ? res.next : null;
+}
+
+/**
+ * Flip the `index`-th task checkbox with optional `expectedText` check so stale /tasks views
+ * return "conflict" instead of silently toggling a shifted task.
+ */
+export function toggleTaskSafe(
+  source: string,
+  index: number,
+  expectedText?: string,
+): { ok: true; next: string; done: boolean } | { ok: false; reason: "not_found" | "conflict" } {
+  const { lines, tasks } = scanTaskLines(source);
+  const task = tasks[index];
+  if (!task) return { ok: false, reason: "not_found" };
+  if (expectedText !== undefined && task.text !== expectedText.trim()) {
+    return { ok: false, reason: "conflict" };
+  }
+  const orig = lines[task.lineIndex] ?? "";
+  const body = task.suffix ? orig.slice(0, -1) : orig;
+  const nextMark = task.mark === " " ? "x" : " ";
+  lines[task.lineIndex] =
+    `${task.prefix}[${nextMark}]${body.slice(task.prefix.length + 3)}${task.suffix}`;
+  return { ok: true, next: lines.join("\n"), done: nextMark === "x" };
 }

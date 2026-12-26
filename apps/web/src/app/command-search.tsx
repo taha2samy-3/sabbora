@@ -104,7 +104,13 @@ export function CommandSearch({ compact = false, currentSceneId, onJumpSameBoard
       detail: "Creates YYYY-MM-DD inside Daily/",
       Icon: CalendarDays,
       run: async () => {
-        const res = await fetch("/api/docs/daily", { method: "POST" });
+        const d = new Date();
+        const date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+        const res = await fetch("/api/docs/daily", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ date }),
+        });
         if (res.ok) {
           const data = (await res.json()) as { id: string };
           router.push(`/d/${data.id}`);
@@ -316,11 +322,11 @@ export function CommandSearch({ compact = false, currentSceneId, onJumpSameBoard
           onClick={() => setOpen(true)}
           data-testid="global-search-trigger"
           aria-label={`Search workspace (${kbd})`}
-          className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-2 rounded-lg border border-stone-200 bg-stone-50 px-2.5 text-xs text-stone-500 transition-colors hover:border-stone-300 hover:bg-surface hover:text-stone-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+          className="inline-flex h-10 shrink-0 cursor-pointer items-center gap-2.5 rounded-lg border border-stone-200 bg-stone-50 px-2.5 text-sm text-stone-500 transition-colors hover:border-stone-300 hover:bg-surface hover:text-stone-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand xl:px-3.5"
         >
-          <Search className="h-3.5 w-3.5 shrink-0" aria-hidden />
-          <span className="hidden sm:inline">Search…</span>
-          <kbd className="hidden rounded border border-stone-200 bg-surface px-1 py-0.5 font-sans text-[10px] font-medium text-stone-500 md:inline">
+          <Search className="h-4 w-4 shrink-0" aria-hidden />
+          <span className="hidden xl:inline">Search…</span>
+          <kbd className="hidden rounded border border-stone-200 bg-surface px-1.5 py-0.5 font-sans text-[11px] font-medium text-stone-500 xl:inline">
             {kbd}
           </kbd>
         </button>
@@ -353,7 +359,7 @@ export function CommandSearch({ compact = false, currentSceneId, onJumpSameBoard
                 <Search className="h-4 w-4 shrink-0 text-stone-400" aria-hidden />
                 <input
                   ref={inputRef}
-                  type="search"
+                  type="text"
                   dir="auto"
                   data-testid="global-search-input"
                   value={query}
@@ -469,7 +475,7 @@ export function CommandSearch({ compact = false, currentSceneId, onJumpSameBoard
                       <div className="flex flex-col gap-0.5">
                         {!query.trim() && (
                           <p className="px-2.5 pt-1 pb-1 text-[10px] font-semibold tracking-wide text-stone-400 uppercase">
-                            Recent boards
+                            Recent items
                           </p>
                         )}
                         {results.map((hit, idx) => {

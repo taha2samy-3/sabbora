@@ -11,21 +11,21 @@ type Props = { user: { name: string; email?: string; instanceRole: string } };
 export function AppHeader({ user }: Props) {
   return (
     <header className="sticky top-0 z-40 border-b border-stone-200 bg-surface/90 backdrop-blur">
-      <div className="mx-auto flex h-14 max-w-6xl items-center gap-6 px-6">
-        <Link href="/" className="rounded-md" aria-label="Sabbora home">
-          <Logo className="text-lg" />
+      <div className="mx-auto flex h-16 max-w-7xl items-center gap-3 px-4 xl:gap-6 xl:px-6">
+        <Link href="/" className="shrink-0 rounded-md" aria-label="Sabbora home">
+          <Logo className="text-xl" />
         </Link>
         <NavLinks />
-        <div className="ms-auto flex items-center gap-2">
+        <div className="ms-auto flex items-center gap-2 xl:gap-2.5">
           <CommandSearch />
           <NotificationBell />
           <details className="relative" data-menu>
             <summary
-              className="flex cursor-pointer items-center gap-2 rounded-full py-1 ps-1 pe-2 text-sm hover:bg-stone-100"
+              className="flex cursor-pointer items-center gap-2.5 rounded-full py-1 ps-1 pe-2.5 text-[15px] hover:bg-stone-100"
               aria-label="Account menu"
             >
-              <Avatar name={user.name} />
-              <span className="hidden max-w-40 truncate font-medium text-stone-800 sm:inline">
+              <Avatar name={user.name} size="lg" />
+              <span className="hidden max-w-40 truncate font-medium text-stone-800 xl:inline">
                 {user.name}
               </span>
             </summary>

@@ -251,6 +251,14 @@ details > summary::-webkit-details-marker {
 .note-md .md-alert-title {
   font-weight: 700;
 }
+.note-md details.md-alert > summary.md-alert-title {
+  cursor: pointer;
+  list-style: disclosure-closed inside;
+}
+.note-md details.md-alert[open] > summary.md-alert-title {
+  list-style: disclosure-open inside;
+  margin-bottom: 0.25em;
+}
 .note-md .md-alert-note {
   border-color: #0969da;
   background: rgb(9 105 218 / 0.08);

@@ -3,7 +3,7 @@
 import { Bell, CheckCheck } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { button, cx } from "./ui.tsx";
+import { cx, iconButton } from "./ui.tsx";
 
 type NotificationItem = {
   id: string;
@@ -93,9 +93,9 @@ export function NotificationBell() {
           setOpen(next);
           if (next) void refresh();
         }}
-        className={button("ghost", "sm", "relative h-8 w-8 p-0")}
+        className={iconButton(false, "md", "relative h-10 w-10")}
       >
-        <Bell className="h-4 w-4" aria-hidden />
+        <Bell className="h-5 w-5" aria-hidden />
         {unread > 0 && (
           <span
             data-testid="notification-badge"
