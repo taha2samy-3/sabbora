@@ -1,7 +1,15 @@
 "use client";
 // Cross-Doc Task Aggregation Hub (/tasks): filter Open/Mine/Completed/All, inline metadata pills
 // (@assignee, due:YYYY-MM-DD, #p1..#p3), quick + Add task, and conflict-safe live toggle.
-import { CalendarDays, CheckSquare, FileText, Loader2, Plus, User } from "lucide-react";
+import {
+  ArrowUpRight,
+  CalendarDays,
+  CheckSquare,
+  FileText,
+  Loader2,
+  Plus,
+  User,
+} from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Badge, button, cx, inputClass, selectClass } from "../ui.tsx";
@@ -286,60 +294,69 @@ export function TasksView() {
                 {g.items.map((item) => {
                   const overdue = !item.done && item.dueDate !== null && item.dueDate < today;
                   return (
-                    <li key={`${item.docId}:${item.index}`} className="px-4 py-2.5">
-                      <label className="flex cursor-pointer items-start gap-2.5 text-sm">
-                        <input
-                          type="checkbox"
-                          checked={item.done}
-                          disabled={!item.editable}
-                          onChange={() => void toggle(item)}
-                          className="mt-0.5 h-4 w-4 accent-brand"
-                        />
-                        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                    <li
+                      key={`${item.docId}:${item.index}`}
+                      className="group/task flex items-start gap-2.5 px-4 py-2.5 transition-colors hover:bg-stone-50/70"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={item.done}
+                        disabled={!item.editable}
+                        aria-label={`Mark "${item.text}" ${item.done ? "incomplete" : "complete"}`}
+                        onChange={() => void toggle(item)}
+                        className="mt-1 h-4 w-4 shrink-0 cursor-pointer accent-brand"
+                      />
+                      <Link
+                        href={`/d/${item.docId}?task=${item.index}`}
+                        className="flex min-w-0 flex-1 flex-wrap items-center gap-2 text-sm"
+                      >
+                        <span
+                          dir="auto"
+                          className={cx(
+                            "min-w-0 flex-1 group-hover/task:text-brand",
+                            item.done ? "text-stone-400 line-through" : "text-stone-800",
+                          )}
+                        >
+                          {item.text}
+                        </span>
+                        {item.priority !== null && (
                           <span
-                            dir="auto"
                             className={cx(
-                              "min-w-0 flex-1",
-                              item.done ? "text-stone-400 line-through" : "text-stone-800",
+                              "rounded px-1.5 py-0.5 text-[10px] font-semibold",
+                              item.priority === 1
+                                ? "bg-red-100 text-red-700"
+                                : item.priority === 2
+                                  ? "bg-amber-100 text-amber-800"
+                                  : "bg-stone-100 text-stone-600",
                             )}
                           >
-                            {item.text}
+                            P{item.priority}
                           </span>
-                          {item.priority !== null && (
-                            <span
-                              className={cx(
-                                "rounded px-1.5 py-0.5 text-[10px] font-semibold",
-                                item.priority === 1
-                                  ? "bg-red-100 text-red-700"
-                                  : item.priority === 2
-                                    ? "bg-amber-100 text-amber-800"
-                                    : "bg-stone-100 text-stone-600",
-                              )}
-                            >
-                              P{item.priority}
-                            </span>
-                          )}
-                          {item.dueDate && (
-                            <span
-                              className={cx(
-                                "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium tabular-nums",
-                                overdue ? "bg-red-100 text-red-700" : "bg-stone-100 text-stone-600",
-                              )}
-                            >
-                              <CalendarDays className="h-3 w-3" aria-hidden />
-                              {item.dueDate}
-                            </span>
-                          )}
-                          {item.assignees.map((a) => (
-                            <span
-                              key={a}
-                              className="inline-flex items-center gap-1 rounded bg-brand-soft px-1.5 py-0.5 text-[10px] font-medium text-brand-strong"
-                            >
-                              <User className="h-2.5 w-2.5" aria-hidden />@{a}
-                            </span>
-                          ))}
-                        </div>
-                      </label>
+                        )}
+                        {item.dueDate && (
+                          <span
+                            className={cx(
+                              "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium tabular-nums",
+                              overdue ? "bg-red-100 text-red-700" : "bg-stone-100 text-stone-600",
+                            )}
+                          >
+                            <CalendarDays className="h-3 w-3" aria-hidden />
+                            {item.dueDate}
+                          </span>
+                        )}
+                        {item.assignees.map((a) => (
+                          <span
+                            key={a}
+                            className="inline-flex items-center gap-1 rounded bg-brand-soft px-1.5 py-0.5 text-[10px] font-medium text-brand-strong"
+                          >
+                            <User className="h-2.5 w-2.5" aria-hidden />@{a}
+                          </span>
+                        ))}
+                        <ArrowUpRight
+                          className="h-3.5 w-3.5 shrink-0 text-stone-400 opacity-0 transition-opacity group-hover/task:text-brand group-hover/task:opacity-100"
+                          aria-hidden
+                        />
+                      </Link>
                     </li>
                   );
                 })}
