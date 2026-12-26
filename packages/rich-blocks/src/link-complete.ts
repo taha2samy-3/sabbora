@@ -6,7 +6,7 @@ export type LinkSuggestion = { label: string; detail?: string; href: string };
 export type LinkCompleter = (kind: LinkTargetKind, query: string) => Promise<LinkSuggestion[]>;
 
 /**
- * The trigger right before the caret: "[[que" (a board) or "@que" at a word start (a person).
+ * The trigger right before the caret: "[[que" (a board) or "@que"/"@@que" at a word start (a person).
  * `from` is where the trigger starts in `before`, so the whole trigger gets replaced.
  */
 export function linkTrigger(
@@ -14,7 +14,7 @@ export function linkTrigger(
 ): { kind: LinkTargetKind; query: string; from: number } | null {
   const board = /\[\[([^[\]\n]{0,60})$/.exec(before);
   if (board) return { kind: "board", query: board[1] ?? "", from: board.index };
-  const person = /(^|[\s(])@([\p{L}\p{N}._-]{0,40})$/u.exec(before);
+  const person = /(^|[\s(])@{1,2}([\p{L}\p{N}._-]{0,40})$/u.exec(before);
   if (person) {
     const lead = person[1] ?? "";
     return { kind: "person", query: person[2] ?? "", from: person.index + lead.length };

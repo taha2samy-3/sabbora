@@ -1,6 +1,7 @@
 "use client";
 // Cross-Doc Task Aggregation Hub (/tasks): filter Open/Mine/Completed/All, inline metadata pills
 // (@assignee, due:YYYY-MM-DD, #p1..#p3), quick + Add task, and conflict-safe live toggle.
+import { linkMarkdown, linkTrigger } from "@sabbora/rich-blocks/link-complete";
 import {
   ArrowUpRight,
   CalendarDays,
@@ -11,8 +12,11 @@ import {
   User,
 } from "lucide-react";
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { formatTaskDisplayText } from "../../lib/doc-tasks.ts";
 import { Badge, button, cx, inputClass, selectClass } from "../ui.tsx";
+
+type PersonOption = { id: string; label: string; detail: string };
 
 type TaskItem = {
   docId: string;
@@ -50,6 +54,14 @@ export function TasksView() {
   const [newText, setNewText] = useState("");
   const [targetDocId, setTargetDocId] = useState("daily");
   const [adding, setAdding] = useState(false);
+  const [mentionTrigger, setMentionTrigger] = useState<{ from: number; query: string } | null>(
+    null,
+  );
+  const [mentionPeople, setMentionPeople] = useState<PersonOption[]>([]);
+  const [mentionActive, setMentionActive] = useState(0);
+  const newInputRef = useRef<HTMLInputElement>(null);
+  const caretRef = useRef(0);
+  const mentionReqRef = useRef(0);
 
   const today = useMemo(() => localToday(), []);
 
@@ -119,10 +131,63 @@ export function TasksView() {
         return;
       }
       setNewText("");
+      setMentionTrigger(null);
+      setMentionPeople([]);
       await load();
     } finally {
       setAdding(false);
     }
+  };
+
+  // Fetch people whenever the user types @ or @@ inside the "+ Add task" input.
+  useEffect(() => {
+    if (!mentionTrigger) {
+      setMentionPeople([]);
+      return;
+    }
+    const req = ++mentionReqRef.current;
+    const t = window.setTimeout(async () => {
+      try {
+        const res = await fetch(
+          `/api/search/targets?kind=person&q=${encodeURIComponent(mentionTrigger.query)}`,
+          { cache: "no-store" },
+        );
+        if (!res.ok) return;
+        const data = (await res.json()) as { results?: PersonOption[] };
+        if (mentionReqRef.current !== req) return;
+        setMentionPeople(data.results ?? []);
+        setMentionActive(0);
+      } catch {
+        // ignore transient network errors
+      }
+    }, 80);
+    return () => window.clearTimeout(t);
+  }, [mentionTrigger]);
+
+  const updateMentionFromInput = (val: string, pos: number) => {
+    caretRef.current = pos;
+    const tr = linkTrigger(val.slice(0, pos));
+    if (tr?.kind === "person") {
+      setMentionTrigger({ from: tr.from, query: tr.query });
+    } else {
+      setMentionTrigger(null);
+    }
+  };
+
+  const pickMention = (p: PersonOption) => {
+    if (!mentionTrigger) return;
+    const insert = `${linkMarkdown("person", { label: p.label, detail: p.detail, href: `/u/${p.id}` })} `;
+    const before = newText.slice(0, mentionTrigger.from);
+    const after = newText.slice(caretRef.current);
+    const next = `${before}${insert}${after}`;
+    setNewText(next);
+    setMentionTrigger(null);
+    setMentionPeople([]);
+    const nextPos = before.length + insert.length;
+    requestAnimationFrame(() => {
+      newInputRef.current?.focus();
+      newInputRef.current?.setSelectionRange(nextPos, nextPos);
+    });
   };
 
   const visible = useMemo(() => {
@@ -181,14 +246,78 @@ export function TasksView() {
         onSubmit={(e) => void addTask(e)}
         className="flex flex-wrap items-center gap-2 rounded-xl border border-stone-200 bg-surface p-3 shadow-xs"
       >
-        <input
-          value={newText}
-          onChange={(e) => setNewText(e.target.value)}
-          placeholder="Add a task… (optional: @name  due:2026-12-30  #p1)"
-          aria-label="New task"
-          maxLength={500}
-          className={cx(inputClass, "min-w-60 flex-1 h-9 text-sm")}
-        />
+        <div className="relative min-w-60 flex-1">
+          <input
+            ref={newInputRef}
+            value={newText}
+            onChange={(e) => {
+              setNewText(e.target.value);
+              updateMentionFromInput(
+                e.target.value,
+                e.target.selectionStart ?? e.target.value.length,
+              );
+            }}
+            onClick={(e) => {
+              const el = e.currentTarget;
+              updateMentionFromInput(el.value, el.selectionStart ?? el.value.length);
+            }}
+            onKeyDown={(e) => {
+              if (!mentionTrigger || mentionPeople.length === 0) return;
+              if (e.key === "ArrowDown") {
+                e.preventDefault();
+                setMentionActive((i) => (i + 1) % mentionPeople.length);
+              } else if (e.key === "ArrowUp") {
+                e.preventDefault();
+                setMentionActive((i) => (i - 1 + mentionPeople.length) % mentionPeople.length);
+              } else if (e.key === "Enter" || e.key === "Tab") {
+                const chosen = mentionPeople[mentionActive];
+                if (chosen) {
+                  e.preventDefault();
+                  pickMention(chosen);
+                }
+              } else if (e.key === "Escape") {
+                e.preventDefault();
+                setMentionTrigger(null);
+              }
+            }}
+            onBlur={() => {
+              window.setTimeout(() => setMentionTrigger(null), 150);
+            }}
+            placeholder="Add a task… (type @ or @@ to pick a person, due:2026-12-30, #p1)"
+            aria-label="New task"
+            maxLength={500}
+            className={cx(inputClass, "h-9 text-sm")}
+          />
+          {mentionTrigger && mentionPeople.length > 0 && (
+            <div
+              role="listbox"
+              aria-label="Assign person"
+              data-testid="task-mention-menu"
+              className="absolute start-0 top-full z-50 mt-1 max-h-60 w-full overflow-y-auto rounded-xl border border-stone-200 bg-surface p-1 shadow-lg"
+            >
+              {mentionPeople.map((p, idx) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  role="option"
+                  aria-selected={idx === mentionActive}
+                  onMouseEnter={() => setMentionActive(idx)}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    pickMention(p);
+                  }}
+                  className={cx(
+                    "flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-start text-xs",
+                    idx === mentionActive ? "bg-brand-soft text-brand-strong" : "hover:bg-stone-50",
+                  )}
+                >
+                  <span className="truncate font-medium text-stone-900">{p.label}</span>
+                  <span className="truncate text-[11px] text-stone-500">{p.detail}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
         <select
           aria-label="Destination document"
           value={targetDocId}
@@ -317,7 +446,7 @@ export function TasksView() {
                             item.done ? "text-stone-400 line-through" : "text-stone-800",
                           )}
                         >
-                          {item.text}
+                          {formatTaskDisplayText(item.text)}
                         </span>
                         {item.priority !== null && (
                           <span

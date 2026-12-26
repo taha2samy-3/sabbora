@@ -1,6 +1,7 @@
 "use client";
 // Docked Split View (Doc | Canvas) pane beside an open Excalidraw board (Phase 4A).
 import { MarkdownEditor } from "@sabbora/rich-blocks/editor";
+import type { LinkCompleter } from "@sabbora/rich-blocks/link-complete";
 import { type Role, canEdit as roleCanEdit } from "@sabbora/shared";
 import {
   BookmarkCheck,
@@ -20,6 +21,19 @@ import { DOC_TEMPLATES } from "../../../lib/doc-templates.ts";
 import { useTheme } from "../../../lib/theme.ts";
 import { DocPreview } from "../../d/[sceneId]/doc-preview.tsx";
 import { button, cx, iconButton, inputClass, selectSmClass, Tip } from "../../ui.tsx";
+
+const completeLinks: LinkCompleter = async (kind, q) => {
+  const res = await fetch(`/api/search/targets?kind=${kind}&q=${encodeURIComponent(q)}`);
+  if (!res.ok) return [];
+  const { results } = (await res.json()) as {
+    results: { id: string; label: string; detail: string }[];
+  };
+  return results.map((r) => ({
+    label: r.label,
+    detail: r.detail,
+    href: kind === "board" ? `/s/${r.id}` : `/u/${r.id}`,
+  }));
+};
 
 type DocSummary = {
   id: string;
@@ -427,6 +441,7 @@ export function SplitDocPane({
             onBlur={() => {
               if (dirtyRef.current) void save();
             }}
+            complete={completeLinks}
             slashCommands
             fullHeight
             minRows={18}
