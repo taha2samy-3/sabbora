@@ -1,0 +1,9 @@
+[Unit]
+Description=Stop the instance 5 hours after boot
+
+[Timer]
+OnBootSec=5h
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

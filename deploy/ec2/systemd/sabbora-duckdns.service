@@ -1,0 +1,16 @@
+[Unit]
+Description=Point the DuckDNS name at this instance
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=/etc/sabbora/duckdns.env
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+EnvironmentFile=/etc/sabbora/duckdns.env
+ExecStart=/opt/sabbora/deploy/ec2/duckdns-update.sh
+Restart=on-failure
+RestartSec=20
+
+[Install]
+WantedBy=multi-user.target

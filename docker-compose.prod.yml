@@ -1,0 +1,110 @@
+# Production override for one small public server (deploy/ec2, ADR 0051).
+# Loaded through COMPOSE_FILE in the server's .env; local development never reads it.
+# Needs Docker Compose 2.24.4 or later (!override and !reset).
+
+# .env is passed to every app container; blank what only Keycloak needs
+x-no-keycloak-secrets: &no-keycloak-secrets
+  KEYCLOAK_ADMIN_PASSWORD: ""
+  KEYCLOAK_BOOTSTRAP_SECRET: ""
+  KEYCLOAK_DB_PASSWORD: ""
+
+services:
+  proxy:
+    # ADMIN_ALLOWED_IPS is comma-separated for the web app; Caddy wants spaces
+    command:
+      - sh
+      - -c
+      - |
+        export ADMIN_RANGES="$$(echo "$$ADMIN_ALLOWED_IPS" | tr ',' ' ')"
+        exec caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
+    ports: !override
+      - "80:80"
+      - "443:443"
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN:?set APP_DOMAIN}
+      ADMIN_ALLOWED_IPS: ${ADMIN_ALLOWED_IPS:?set ADMIN_ALLOWED_IPS, empty would lock everyone out}
+      WEB_UPSTREAM: web:3000
+      REALTIME_UPSTREAM: realtime:3002
+    volumes: !override
+      - ./infra/caddy/Caddyfile.prod:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    mem_limit: 128m
+
+  migrate:
+    image: ghcr.io/taha2samy-3/sabbora-tools:${APP_VERSION:?set APP_VERSION}
+    build: !reset null
+    environment: *no-keycloak-secrets
+    mem_limit: 256m
+
+  web:
+    image: ghcr.io/taha2samy-3/sabbora-web:${APP_VERSION:?set APP_VERSION}
+    build: !reset null
+    environment:
+      <<: *no-keycloak-secrets
+      # the app checks this itself: Next.js server actions can be posted to any page,
+      # so the path rules in Caddy alone do not protect root sign-in
+      ROOT_ALLOWED_IPS: ${ADMIN_ALLOWED_IPS:?set ADMIN_ALLOWED_IPS}
+      DATABASE_POOL_MAX: "10"
+    mem_limit: 640m
+
+  realtime:
+    image: ghcr.io/taha2samy-3/sabbora-realtime:${APP_VERSION:?set APP_VERSION}
+    build: !reset null
+    environment: *no-keycloak-secrets
+    mem_limit: 192m
+
+  postgres:
+    environment:
+      KEYCLOAK_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD:?set KEYCLOAK_DB_PASSWORD}
+    mem_limit: 384m
+
+  valkey:
+    mem_limit: 128m
+
+  seaweedfs:
+    environment:
+      GOMEMLIMIT: 256MiB
+    mem_limit: 320m
+
+  kroki:
+    mem_limit: 512m
+
+  keycloak:
+    command: ["start", "--import-realm"]
+    environment:
+      KC_HTTP_ENABLED: "true" # Caddy terminates TLS; port 8080 is on the internal network only
+      KC_CACHE: local # one node, no clustering
+      # A temporary service account, used once by keycloak-setup and then deleted.
+      KC_BOOTSTRAP_ADMIN_USERNAME: !reset null
+      KC_BOOTSTRAP_ADMIN_PASSWORD: !reset null
+      KC_BOOTSTRAP_ADMIN_CLIENT_ID: sabbora-bootstrap
+      KC_BOOTSTRAP_ADMIN_CLIENT_SECRET: ${KEYCLOAK_BOOTSTRAP_SECRET:?set KEYCLOAK_BOOTSTRAP_SECRET}
+    volumes: !override
+      - ./infra/keycloak/realms-production:/opt/keycloak/data/import:ro
+    mem_limit: 1g
+    healthcheck:
+      # Ready means HTTP 200. The body of a 503 can contain "UP" as well, for one of its sub-checks.
+      test:
+        [
+          "CMD-SHELL",
+          "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /idp/health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && head -n1 <&3 | grep -q ' 200 '",
+        ]
+      # the first start creates the database, on a CPU that may have no burst credits yet
+      start_period: 20m
+
+  # One-time hardening of a new Keycloak: docker compose run --rm keycloak-setup
+  keycloak-setup:
+    profiles: [setup]
+    image: quay.io/keycloak/keycloak:26.8.3
+    entrypoint: ["/bin/bash", "/production-setup.sh"]
+    environment:
+      KC_CLI_CLIENT_SECRET: ${KEYCLOAK_BOOTSTRAP_SECRET:?set KEYCLOAK_BOOTSTRAP_SECRET}
+      KEYCLOAK_ADMIN: ${KEYCLOAK_ADMIN:?set KEYCLOAK_ADMIN}
+      KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?set KEYCLOAK_ADMIN_PASSWORD}
+    volumes:
+      - ./infra/keycloak/production-setup.sh:/production-setup.sh:ro
+    mem_limit: 256m
+    depends_on:
+      keycloak: { condition: service_healthy }
+    networks: [internal]
+    restart: "no"

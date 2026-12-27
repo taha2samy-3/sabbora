@@ -1,0 +1,253 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Sabbora development and test server - one EC2 instance in its own VPC (deploy/ec2, ADR 0051)
+
+Parameters:
+  AmiId:
+    Type: AWS::EC2::Image::Id
+    Description: >-
+      Ubuntu 24.04 ARM64. Keep the same value on stack updates: a new AMI replaces the instance and its data.
+  RepoUrl:
+    Type: String
+    Default: https://github.com/taha2samy-3/sabbora.git
+  RepoRef:
+    Type: String
+    Default: main
+    Description: Branch or tag that contains deploy/ec2
+    AllowedPattern: "[A-Za-z0-9._/-]+"
+  BackstopSchedule:
+    Type: String
+    Default: cron(0 4 * * ? *)
+    Description: Daily stop in case the 5-hour timer on the server fails
+  BackstopTimezone:
+    Type: String
+    Default: UTC
+  GitHubRepo:
+    Type: String
+    Default: ""
+    Description: >-
+      owner/name of the repository whose deploy workflow may install releases. Empty: no access from GitHub.
+  GitHubOidcProviderArn:
+    Type: String
+    Default: ""
+    Description: >-
+      The account's existing provider for token.actions.githubusercontent.com. Empty: create it (one per account).
+
+Conditions:
+  GitHubDeploy: !Not [!Equals [!Ref GitHubRepo, ""]]
+  CreateOidcProvider: !And [!Condition GitHubDeploy, !Equals [!Ref GitHubOidcProviderArn, ""]]
+
+Resources:
+  Vpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.77.0.0/24
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+      Tags: [{ Key: Name, Value: sabbora }]
+
+  InternetGateway:
+    Type: AWS::EC2::InternetGateway
+    Properties:
+      Tags: [{ Key: Name, Value: sabbora }]
+
+  GatewayAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      VpcId: !Ref Vpc
+      InternetGatewayId: !Ref InternetGateway
+
+  Subnet:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.77.0.0/26
+      MapPublicIpOnLaunch: true
+      Tags: [{ Key: Name, Value: sabbora-public }]
+
+  RouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+      Tags: [{ Key: Name, Value: sabbora-public }]
+
+  DefaultRoute:
+    Type: AWS::EC2::Route
+    DependsOn: GatewayAttachment
+    Properties:
+      RouteTableId: !Ref RouteTable
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: !Ref InternetGateway
+
+  SubnetRoutes:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref Subnet
+      RouteTableId: !Ref RouteTable
+
+  SecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Sabbora - HTTP and HTTPS only, administration goes through Systems Manager
+      VpcId: !Ref Vpc
+      SecurityGroupIngress:
+        - {
+            IpProtocol: tcp,
+            FromPort: 80,
+            ToPort: 80,
+            CidrIp: 0.0.0.0/0,
+            Description: HTTP redirect and certificates,
+          }
+        - { IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0, Description: HTTPS }
+
+  InstanceRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - { Effect: Allow, Principal: { Service: ec2.amazonaws.com }, Action: sts:AssumeRole }
+      ManagedPolicyArns:
+        - !Sub arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore
+      # the managed policy can read every parameter in the account, including other projects' secrets
+      Policies:
+        - PolicyName: no-parameter-store
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - { Effect: Deny, Action: "ssm:GetParameter*", Resource: "*" }
+
+  InstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [!Ref InstanceRole]
+
+  Instance:
+    Type: AWS::EC2::Instance
+    DependsOn: [DefaultRoute, SubnetRoutes]
+    Properties:
+      InstanceType: t4g.medium
+      ImageId: !Ref AmiId
+      SubnetId: !Ref Subnet
+      SecurityGroupIds: [!Ref SecurityGroup]
+      IamInstanceProfile: !Ref InstanceProfile
+      CreditSpecification: { CPUCredits: standard }
+      InstanceInitiatedShutdownBehavior: stop
+      DisableApiTermination: true
+      # containers are one network hop further away, so they cannot read the role's credentials
+      MetadataOptions: { HttpTokens: required, HttpPutResponseHopLimit: 1, HttpEndpoint: enabled }
+      BlockDeviceMappings:
+        - DeviceName: /dev/sda1
+          Ebs: { VolumeType: gp3, VolumeSize: 30, Encrypted: true, DeleteOnTermination: true }
+      Tags: [{ Key: Name, Value: sabbora }]
+      # no secrets here: user data is readable by anyone with ec2:DescribeInstanceAttribute
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          set -euxo pipefail
+          apt-get update -q
+          apt-get install -qy git
+          git clone --branch "${RepoRef}" "${RepoUrl}" /opt/sabbora
+          # false while deploy/ec2 is not in this ref yet: copy the files here and run install.sh by hand
+          if [ -f /opt/sabbora/deploy/ec2/install.sh ]; then bash /opt/sabbora/deploy/ec2/install.sh; fi
+
+  BackstopRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: scheduler.amazonaws.com }
+            Action: sts:AssumeRole
+            Condition: { StringEquals: { aws:SourceAccount: !Ref AWS::AccountId } }
+      Policies:
+        - PolicyName: stop-sabbora
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: ec2:StopInstances
+                Resource: !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/${Instance}
+
+  Backstop:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Description: Stops the Sabbora server once a day if it is still running
+      ScheduleExpression: !Ref BackstopSchedule
+      ScheduleExpressionTimezone: !Ref BackstopTimezone
+      FlexibleTimeWindow: { Mode: "OFF" }
+      Target:
+        Arn: !Sub arn:${AWS::Partition}:scheduler:::aws-sdk:ec2:stopInstances
+        RoleArn: !GetAtt BackstopRole.Arn
+        Input: !Sub '{"InstanceIds":["${Instance}"]}'
+
+  # ── deployment from GitHub Actions (only with GitHubRepo) ──
+  GitHubOidcProvider:
+    Type: AWS::IAM::OIDCProvider
+    Condition: CreateOidcProvider
+    Properties:
+      Url: https://token.actions.githubusercontent.com
+      ClientIdList: [sts.amazonaws.com]
+
+  # the only command GitHub can run on the server: install release X.Y.Z
+  DeployDocument:
+    Type: AWS::SSM::Document
+    Condition: GitHubDeploy
+    Properties:
+      Name: sabbora-deploy
+      DocumentType: Command
+      DocumentFormat: YAML
+      Content:
+        schemaVersion: "2.2"
+        description: Install a Sabbora release
+        parameters:
+          version:
+            type: String
+            allowedPattern: "^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.]+)?$"
+        mainSteps:
+          - action: aws:runShellScript
+            name: deploy
+            inputs:
+              timeoutSeconds: "2400"
+              runCommand: ["bash /opt/sabbora/deploy/ec2/deploy.sh {{ version }}"]
+
+  DeployRole:
+    Type: AWS::IAM::Role
+    Condition: GitHubDeploy
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated:
+                !If [CreateOidcProvider, !Ref GitHubOidcProvider, !Ref GitHubOidcProviderArn]
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                token.actions.githubusercontent.com:sub: !Sub repo:${GitHubRepo}:environment:production
+      Policies:
+        - PolicyName: deploy-sabbora
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [ec2:StartInstances, ec2:StopInstances]
+                Resource: !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/${Instance}
+              - Effect: Allow
+                Action: ssm:SendCommand
+                Resource:
+                  - !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/${Instance}
+                  - !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:document/${DeployDocument}
+              - Effect: Allow # these read-only calls do not support limits per resource
+                Action:
+                  [ec2:DescribeInstances, ssm:DescribeInstanceInformation, ssm:GetCommandInvocation]
+                Resource: "*"
+
+Outputs:
+  DeployRoleArn:
+    Condition: GitHubDeploy
+    Value: !GetAtt DeployRole.Arn
+  InstanceId:
+    Value: !Ref Instance

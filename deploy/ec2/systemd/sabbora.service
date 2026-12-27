@@ -1,0 +1,18 @@
+[Unit]
+Description=Sabbora (Docker Compose)
+Requires=docker.service
+Wants=sabbora-duckdns.service
+After=docker.service sabbora-duckdns.service
+ConditionPathExists=/opt/sabbora/.env
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/opt/sabbora
+ExecStart=/usr/bin/docker compose up -d --no-build --wait --wait-timeout 1500
+ExecStop=/usr/bin/docker compose stop
+TimeoutStartSec=1600
+TimeoutStopSec=120
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,6 @@
+[Unit]
+Description=Stop the instance (shutdown means stop, not terminate)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl poweroff

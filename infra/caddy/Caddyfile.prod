@@ -1,0 +1,47 @@
+# Production proxy for docker-compose.prod.yml: automatic HTTPS, Sabbora and Keycloak on one domain.
+# ADMIN_RANGES comes from ADMIN_ALLOWED_IPS in .env. No trusted_proxies here, so remote_ip is the
+# TCP peer and X-Forwarded-For sent by a client is discarded.
+{
+	admin off
+	servers {
+		protocols h1 h2
+	}
+}
+
+{$APP_DOMAIN} {
+	encode zstd gzip
+	header Strict-Transport-Security "max-age=31536000"
+
+	handle /idp* {
+		# path tricks that Caddy and Keycloak could read differently
+		@odd vars_regexp {http.request.uri.path} (\.\.|;|%|\\|//)
+		respond @odd 400
+
+		# Public: only what sign-in to the sabbora realm needs. The admin console, the admin API
+		# and the master realm (where Keycloak administrators sign in) need an allowed address.
+		@private {
+			not path /idp/realms/sabbora /idp/realms/sabbora/* /idp/resources/*
+			not remote_ip {$ADMIN_RANGES:127.0.0.1/32}
+		}
+		respond @private 404
+
+		reverse_proxy keycloak:8080
+	}
+
+	# Root account. The web app enforces the same list (ROOT_ALLOWED_IPS).
+	@root {
+		path /root /root/* /setup /setup/*
+		not remote_ip {$ADMIN_RANGES:127.0.0.1/32}
+	}
+	handle @root {
+		respond 404
+	}
+
+	handle /socket.io/* {
+		reverse_proxy {$REALTIME_UPSTREAM}
+	}
+
+	handle {
+		reverse_proxy {$WEB_UPSTREAM}
+	}
+}

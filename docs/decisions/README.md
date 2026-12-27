@@ -57,3 +57,4 @@ Decisions are never deleted. If a decision changes, we create a new ADR and mark
 | [0048](0048-phase4b-workshop-embeds-offline-drawio-layers.md) | Phase 4B: Workshop, Embeds, Layers, `.drawio`, zero-dep PPTX Slides & Offline IndexedDB Queue (`0011`) | Accepted | 2026-12-25 |
 | [0049](0049-phase5-pdf-rag-clipper-review.md) | Phase 5: PDF++ Library, Smart Connections (no-`pgvector` fallback), Web Clipper & SM-2 Review (`0012`) | Accepted | 2026-12-25 |
 | [0050](0050-phase6-git-enterprise-security-hardening.md) | Phase 6: Living Git Sync, OAuth 2.1 Discovery, Space Libraries, Admin Audit/SIEM, Back-Channel Logout, SCIM 2.0, Mailpit SMTP & P0.10 Hardening (`0013`) | Accepted | 2026-12-25 |
+| [0051](0051-ec2-shared-test-server.md) | Shared test server on one EC2 instance: DuckDNS, Keycloak in production mode, admin access by address, releases through Systems Manager | Accepted | 2026-12-27 |
