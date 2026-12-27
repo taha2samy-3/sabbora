@@ -1,0 +1,86 @@
+name: Deploy
+
+# Puts a published stable release on the EC2 server (README, "Automatic deployment").
+#   scripts/release.sh -> tag vX.Y.Z -> release.yml builds the images -> GitHub Release -> this
+# The version is the release tag. Prereleases (v1.2.3-rc.1) are only deployed by hand, below.
+#
+# Needs an environment named "production" with these variables (no secrets, AWS access is OIDC):
+#   AWS_DEPLOY_ROLE_ARN, SABBORA_INSTANCE_ID   outputs of the CloudFormation stack
+#   SABBORA_URL                                https://<name>.duckdns.org
+# Until SABBORA_DEPLOY_ENABLED=true is set as a repository variable, nothing runs.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to deploy, for example v0.6.0
+        required: true
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy to production
+    if: vars.SABBORA_DEPLOY_ENABLED == 'true' && (github.event_name == 'workflow_dispatch' || !github.event.release.prerelease)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment:
+      name: production
+      url: ${{ vars.SABBORA_URL }}
+    env:
+      TAG: ${{ inputs.tag || github.event.release.tag_name }}
+      INSTANCE: ${{ vars.SABBORA_INSTANCE_ID }}
+      URL: ${{ vars.SABBORA_URL }}
+    steps:
+      - name: Check the tag
+        run: |
+          [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "::error::Not a release tag"; exit 1; }
+          echo "VERSION=${TAG#v}" >> "$GITHUB_ENV"
+
+      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: us-east-1
+
+      - name: Start the server if it is stopped
+        id: server
+        run: |
+          state=$(aws ec2 describe-instances --instance-ids "$INSTANCE" --query 'Reservations[0].Instances[0].State.Name' --output text)
+          echo "Server is $state"
+          if [[ $state == stopping ]]; then aws ec2 wait instance-stopped --instance-ids "$INSTANCE"; state=stopped; fi
+          if [[ $state == stopped ]]; then
+            echo "started=true" >> "$GITHUB_OUTPUT"
+            aws ec2 start-instances --instance-ids "$INSTANCE" > /dev/null
+          fi
+          for _ in {1..40}; do
+            ping=$(aws ssm describe-instance-information --filters "Key=InstanceIds,Values=$INSTANCE" --query 'InstanceInformationList[0].PingStatus' --output text)
+            [[ $ping == Online ]] && exit 0
+            sleep 10
+          done
+          echo "::error::The server did not come online in Systems Manager"; exit 1
+
+      - name: Deploy
+        run: |
+          id=$(aws ssm send-command --document-name sabbora-deploy --instance-ids "$INSTANCE" \
+            --parameters "version=$VERSION" --query Command.CommandId --output text)
+          status=Pending
+          while [[ $status == Pending || $status == InProgress || $status == Delayed ]]; do
+            sleep 10
+            status=$(aws ssm get-command-invocation --command-id "$id" --instance-id "$INSTANCE" --query Status --output text)
+          done
+          aws ssm get-command-invocation --command-id "$id" --instance-id "$INSTANCE" --query '[StandardOutputContent,StandardErrorContent]' --output text | tail -40
+          [[ $status == Success ]] || { echo "::error::Deployment ended as $status"; exit 1; }
+
+      - name: Check the public address
+        run: curl -fsS --retry 10 --retry-delay 10 --retry-all-errors "$URL/api/health"
+
+      - name: Stop the server again if this run started it
+        if: always() && steps.server.outputs.started == 'true'
+        run: aws ec2 stop-instances --instance-ids "$INSTANCE" > /dev/null
