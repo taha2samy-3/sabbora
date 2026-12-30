@@ -343,7 +343,7 @@ export async function searchContentPageForUser(
               isNull(schema.scenes.deletedAt),
               opts?.spaceId ? eq(schema.scenes.spaceId, opts.spaceId) : undefined,
               docKinds ? inArray(schema.sceneSearchIndex.sourceKind, docKinds) : undefined,
-              sql`(to_tsvector('simple', ${schema.sceneSearchIndex.content}) @@ plainto_tsquery('simple', ${q}) OR ${schema.sceneSearchIndex.content} ILIKE ${like} OR translate(regexp_replace(${schema.sceneSearchIndex.content}, '[\\u064B-\\u065F\\u0670\\u0640]', '', 'g'), 'أإآٱةى', 'ااااهي') ILIKE ${likeNorm})`,
+              sql`(to_tsvector('simple', ${schema.sceneSearchIndex.content}) @@ plainto_tsquery('simple', ${q}) OR ${schema.sceneSearchIndex.content} ILIKE ${like} OR sab_search_norm(${schema.sceneSearchIndex.content}) ILIKE ${likeNorm})`,
               cursor
                 ? or(
                     gt(schema.sceneSearchIndex.sceneId, cursor.sceneId),
@@ -395,7 +395,7 @@ export async function searchContentPageForUser(
             and(
               isNull(schema.scenes.deletedAt),
               opts?.spaceId ? eq(schema.scenes.spaceId, opts.spaceId) : undefined,
-              sql`(to_tsvector('simple', ${schema.comments.body}) @@ plainto_tsquery('simple', ${q}) OR ${schema.comments.body} ILIKE ${like} OR translate(regexp_replace(${schema.comments.body}, '[\\u064B-\\u065F\\u0670\\u0640]', '', 'g'), 'أإآٱةى', 'ااااهي') ILIKE ${likeNorm})`,
+              sql`(to_tsvector('simple', ${schema.comments.body}) @@ plainto_tsquery('simple', ${q}) OR ${schema.comments.body} ILIKE ${like} OR sab_search_norm(${schema.comments.body}) ILIKE ${likeNorm})`,
               cursor ? gt(schema.comments.id, cursor) : undefined,
             ),
           )
