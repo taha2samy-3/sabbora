@@ -68,11 +68,22 @@ test("IdP groups: share with a directory group; local groups can contain it", as
   browser,
 }) => {
   const carol = await as(browser, "carol"); // carol is in the IdP group "eng"
-  expect(
-    sql(
-      "select count(*) from group_members m join groups g on g.id=m.group_id join users u on u.id=m.member_id where g.external_id='eng' and u.email like 'carol%'",
-    ),
-  ).toBe("1");
+  // Polled, and on failure reports the groups claim stored at login, so a flake (seen only on
+  // main CI) tells us whether the IdP sent no "eng" or the sync did not write it.
+  await expect
+    .poll(
+      () =>
+        sql(
+          "select count(*) from group_members m join groups g on g.id=m.group_id join users u on u.id=m.member_id where g.external_id='eng' and u.email like 'carol%'",
+        ),
+      {
+        timeout: 10_000,
+        message: `carol's IdP group "eng" membership; stored claims: ${sql(
+          "select coalesce(string_agg(i.groups::text, ' | '), '<no identity>') from identities i join users u on u.id=i.user_id where u.email like 'carol%'",
+        )}`,
+      },
+    )
+    .toBe("1");
 
   await loginAs(page, "alice");
   const sceneId = await newBoard(page);

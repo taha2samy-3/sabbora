@@ -259,3 +259,24 @@ export function patchDocSection(
   const body = newContent.replace(/^\n+|\n+$/g, "");
   return [...before, "", body, "", ...after].join("\n").replace(/\n{3,}/g, "\n\n");
 }
+
+/**
+ * Obsidian-style word & character count for a Markdown body (Arabic-aware).
+ * Frontmatter, HTML comments, link targets and Markdown markup are not counted;
+ * code is counted like prose. Characters exclude line breaks.
+ */
+export function countWords(md: string): { words: number; characters: number } {
+  const body = md
+    .replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, "")
+    .replace(/<!--[\s\S]*?-->/g, "");
+  const prose = body
+    .replace(/!?\[\[([^\]|#]*)(?:#[^\]|]*)?(?:\|([^\]]*))?\]\]/g, (_m, target, alias) =>
+      String(alias ?? target ?? ""),
+    )
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/https?:\/\/\S+/g, " ")
+    .replace(/[#>*_~`=|[\]-]+/g, " ");
+  const words = prose.match(/[\p{L}\p{N}][\p{L}\p{N}\p{M}'’]*/gu)?.length ?? 0;
+  const characters = [...body.replace(/\r?\n/g, "")].length;
+  return { words, characters };
+}

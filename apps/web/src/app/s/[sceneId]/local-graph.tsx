@@ -1,9 +1,27 @@
 "use client";
-// Local neighborhood graph (Depth 1/2) + Unlinked Mentions panel for daily Doc & Board context.
+// Local neighborhood graph (Depth 1/2, draggable nodes on a force simulation) + Unlinked
+// Mentions panel for daily Doc & Board context.
 import { Network, Sparkles } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
-import { type GraphEdge, type GraphNode, layoutGraph } from "../../../lib/graph-core.ts";
+import { useEffect, useState } from "react";
+import {
+  type ForceSettings,
+  fitViewBox,
+  type GraphEdge,
+  type GraphNode,
+} from "../../../lib/graph-core.ts";
+import { useForceGraph } from "../../graph/use-force-graph.ts";
+
+const W = 240;
+const H = 160;
+/** Tuned for the small sidebar canvas (shorter links, firmer centre). */
+const LOCAL_FORCES: ForceSettings = {
+  repel: 0.6,
+  linkDistance: 45,
+  linkForce: 0.6,
+  center: 0.5,
+  nodeSize: 1,
+};
 
 type Mention = {
   board_id: string;
@@ -49,9 +67,17 @@ export function LocalGraphWidget({ sceneId }: { sceneId: string }) {
     };
   }, [sceneId]);
 
-  const W = 240;
-  const H = 160;
-  const pos = useMemo(() => layoutGraph(nodes, edges, W, H), [nodes, edges]);
+  const [view, setView] = useState({ x: 0, y: 0, zoom: 1 });
+  const fg = useForceGraph({
+    nodes,
+    edges,
+    width: W,
+    height: H,
+    forces: LOCAL_FORCES,
+    radiusOf: (id) => (id === sceneId ? 7 : 5),
+    onSettled: (p) => setView(fitViewBox(p.values(), W, H, 22, [0.35, 1.4])),
+  });
+  const pos = fg.positions;
 
   return (
     <div className="mt-3 flex flex-col gap-3 border-t border-stone-200 pt-3 text-xs">
@@ -89,10 +115,16 @@ export function LocalGraphWidget({ sceneId }: { sceneId: string }) {
           <p className="text-[11px] text-stone-400">No linked neighbors yet.</p>
         ) : (
           <svg
-            viewBox={`0 0 ${W} ${H}`}
-            className="w-full rounded-lg border border-stone-200 bg-surface"
+            ref={fg.svgRef}
+            viewBox={`${view.x} ${view.y} ${W / view.zoom} ${H / view.zoom}`}
+            className="w-full touch-none rounded-lg border border-stone-200 bg-surface"
             role="img"
-            aria-label="Local link neighborhood"
+            aria-label="Local link neighborhood (drag nodes to rearrange)"
+            onPointerMove={(e) => {
+              fg.moveDrag(e);
+            }}
+            onPointerUp={fg.endDrag}
+            onPointerCancel={fg.endDrag}
           >
             {edges.map((e) => {
               const a = pos.get(e.from);
@@ -115,7 +147,18 @@ export function LocalGraphWidget({ sceneId }: { sceneId: string }) {
               if (!p) return null;
               const isSelf = n.id === sceneId;
               return (
-                <Link key={n.id} href={n.url}>
+                <Link
+                  key={n.id}
+                  href={n.url}
+                  draggable={false}
+                  onDragStart={(e) => e.preventDefault()}
+                  onPointerDown={(e) => fg.startDrag(n.id, e)}
+                  onClick={(e) => {
+                    // A drag ends in a click on the same node: don't navigate then.
+                    if (fg.takeSuppressedClick()) e.preventDefault();
+                  }}
+                  className="cursor-grab active:cursor-grabbing"
+                >
                   <g transform={`translate(${p.x},${p.y})`}>
                     <circle
                       r={isSelf ? 7 : 5}

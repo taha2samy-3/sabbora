@@ -14,6 +14,7 @@ import {
   Network,
   Plus,
   Search,
+  Shuffle,
   StickyNote,
   Tags,
   Type,
@@ -153,6 +154,19 @@ export function CommandSearch({ compact = false, currentSceneId, onJumpSameBoard
           body: JSON.stringify({ spaceId: m[1], template: "blank" }),
         });
         if (res.ok) router.push(`/d/${((await res.json()) as { id: string }).id}`);
+      },
+    },
+    {
+      id: "random",
+      label: "Open random note",
+      detail: "Jump to a random doc or board you can open",
+      Icon: Shuffle,
+      run: async () => {
+        const here = /^\/(?:d|s)\/([^/?#]+)/.exec(window.location.pathname)?.[1] ?? "";
+        const res = await fetch(`/api/scenes/random?exclude=${encodeURIComponent(here)}`, {
+          cache: "no-store",
+        });
+        if (res.ok) router.push(((await res.json()) as { url: string }).url);
       },
     },
     {
