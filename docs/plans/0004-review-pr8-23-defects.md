@@ -12,7 +12,7 @@
 | C1 embeds, C2 MCP token scope, C3 clipper scope, C4 back-channel logout, C5 review access, C6 extract folder rights, C7 git webhook | ✅ |
 | C8 audio magic bytes | ✅ (PDF `sandbox` CSP not applied: it breaks the browser's PDF viewer in our iframe) |
 | D1 draw.io import, D2 doc checkpoint restore, D3 template files, D4 vote lock, D5 tag rename, D6 review discovery, D7 SMTP | ✅ |
-| E1 Arabic comment search | ✅ (trigram/GIN index ⬜: needs a migration, own PR) |
+| E1 Arabic comment search + search indexes | ✅ (`0014`: `pg_trgm` + `sab_search_norm` GIN indexes, [ADR 0052](../decisions/0052-graph-forces-search-trigram.md); `ts_rank` ordering deferred) |
 | E2 bad JSON → 400, E3 viewport throttle, E4 Daily note lock | ✅ |
 | A3 blur on plain shapes / pen | ⬜ waiting for a screenshot |
 

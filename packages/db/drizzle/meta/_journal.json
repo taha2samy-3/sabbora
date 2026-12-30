@@ -99,6 +99,13 @@
       "when": 1798244000000,
       "tag": "0013_git_and_enterprise",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1798248000000,
+      "tag": "0014_search_trigram",
+      "breakpoints": true
     }
   ]
 }

@@ -1,6 +1,6 @@
 # Sabbora: Status & Remaining Work
 
-Last updated: 2026-12-30
+Last updated: 2026-12-31
 
 All PRs #1–#15 are merged on `main` (commit `2571bce`), covering Phase 0–6, the **70-tool / 7-prompt MCP server**, Helm chart, Excalidraw libraries + Iconify logos, single docked sidebar, comments, presentation, Docs Foundation (`0009`), Bases views, Dual-Layer Graph, Book Mode, Split View (`Doc | Canvas`), Templates, Bookmarks, Mention Notifications (`0010`), Workshop/Embeds/Layers/PPTX/`.drawio`/Offline Queue (`0011`), PDF++/Smart Connections/Web Clipper/SM-2 Review (`0012`), Git Sync/OAuth 2.1/Audit/SCIM/SMTP (`0013`), 4-shard CI E2E, and the CI Flamegraph PR bot.
 
@@ -30,9 +30,10 @@ Commit-by-commit details are in [CHANGELOG](CHANGELOG.md), individual tasks in [
 | #19 `feat/obsidian-tier2-properties-tasks-graph-composer` | Obsidian Tier 2 (`/properties` Tag Manager with global rename/merge, `/tasks` cross-doc checkbox hub, Note Composer Extract `H2` → Doc, `/graph` search, tag colors, pan/zoom & hover focus) | ✅ Merged |
 | #20 `feat/obsidian-tier3-callouts-slides-voice` | Obsidian Tier 3 (Doc Markdown Slides `/d/[id]/slides`, Footnotes & foldable callout normalization, SeaweedFS Voice Note recorder & inline `<audio>` player) | ✅ Merged |
 | #21–#23 | Tasks/Tags/Templates/Daily in the UI, task/callout/alias/extract fixes, task text opens the doc, `@`/`@@` people picker | ✅ Merged (`v0.5.0-rc.1`) |
-| `fix/review-pr8-23` | Fixes from the PR #8–#23 review ([plan 0004](plans/0004-review-pr8-23-defects.md)): public embeds opt-in, MCP token scope, back-channel logout, **sharp Markdown blocks** (no stored PNG proxies + auto repair), **delete non-empty folders** (Trash batches), draw.io ids, doc restore, template images, SMTP, locks | ⏳ PR ([ADR 0051](decisions/0051-review-fixes-pr8-23.md)) |
+| `fix/review-pr8-23` | Fixes from the PR #8–#23 review ([plan 0004](plans/0004-review-pr8-23-defects.md)): public embeds opt-in, MCP token scope, back-channel logout, **sharp Markdown blocks** (no stored PNG proxies + auto repair), **delete non-empty folders** (Trash batches), draw.io ids, doc restore, template images, SMTP, locks | ✅ Merged #25 (`v0.5.0`, [ADR 0051](decisions/0051-review-fixes-pr8-23.md)) |
+| `feat/graph-forces-search-index` | Obsidian-style `/graph`: drag nodes, live force simulation, Graph settings (Filters · Groups · Display · Forces); search GIN/trigram indexes (`0014`) | ⏳ PR ([ADR 0052](decisions/0052-graph-forces-search-trigram.md)) |
 
-Releases: v0.1.0, v0.2.0, v0.3.0, v0.4.0, v0.5.0-rc.1 (images and Helm chart on GHCR, created with `scripts/release.sh`).
+Releases: v0.1.0, v0.2.0, v0.3.0, v0.4.0, v0.5.0-rc.1, v0.5.0 (images and Helm chart on GHCR, created with `scripts/release.sh`).
 
 ## What's Done
 

@@ -355,7 +355,13 @@ export const comments = pgTable(
     createdAt: createdAt(),
     editedAt: ts("edited_at"),
   },
-  (t) => [index("comments_thread_idx").on(t.threadId, t.createdAt)],
+  (t) => [
+    index("comments_thread_idx").on(t.threadId, t.createdAt),
+    // Search (migration 0014): every arm of the comment search predicate is indexed.
+    index("comments_body_tsv_idx").using("gin", sql`to_tsvector('simple', ${t.body})`),
+    index("comments_body_trgm_idx").using("gin", t.body.op("gin_trgm_ops")),
+    index("comments_body_norm_trgm_idx").using("gin", sql`sab_search_norm(${t.body}) gin_trgm_ops`),
+  ],
 );
 
 // ── Phase 2: groups and sharing (spec 04 §6.2–6.5, ADR 0030) ──
@@ -526,6 +532,12 @@ export const sceneSearchIndex = pgTable(
   (t) => [
     primaryKey({ columns: [t.sceneId, t.itemKey] }),
     index("scene_search_tsv_idx").using("gin", sql`to_tsvector('simple', ${t.content})`),
+    // Trigram indexes for ILIKE on raw and normalized (sab_search_norm, migration 0014) text.
+    index("scene_search_content_trgm_idx").using("gin", t.content.op("gin_trgm_ops")),
+    index("scene_search_norm_trgm_idx").using(
+      "gin",
+      sql`sab_search_norm(${t.content}) gin_trgm_ops`,
+    ),
   ],
 );
 
