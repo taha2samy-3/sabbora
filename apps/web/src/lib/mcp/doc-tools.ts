@@ -5,15 +5,21 @@ import "server-only";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { type DbLike, schema } from "@sabbora/db";
 import { canEdit, newId } from "@sabbora/shared";
-import { and, asc, desc, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
-import { batchScenesForUser, collectionInSpace, folderRoleFor } from "../access.ts";
+import { collectionInSpace, folderRoleFor, listAccessibleScenes } from "../access.ts";
 import { extractHeadings, extractTransclusions, patchDocSection } from "../doc-core.ts";
 import { cosineSimilarity, localEmbed } from "../embeddings.ts";
 import { buildSummaryMd } from "../graph-core.ts";
 import { HttpError } from "../http.ts";
 import { reindexScene } from "../search-index.ts";
-import { ensureFolderPathOp, getBoardLocation, listSpacesForActor } from "../workspace-ops.ts";
+import {
+  assertInScope,
+  ensureFolderPathOp,
+  getBoardLocation,
+  listSpacesForActor,
+  scenesInTokenScope,
+} from "../workspace-ops.ts";
 import { type Actor, openBoard } from "./board-ops.ts";
 
 const json = (value: unknown) => ({
@@ -40,6 +46,15 @@ const propVal = z.union([
 export function registerDocMcpTools(server: McpServer, db: DbLike, actor: Actor, appUrl: string) {
   const requireWrite = () => {
     if (actor.scope !== "write") throw new HttpError(403, "this token is read-only");
+  };
+  /** drop rows a board-scoped token may not see */
+  const inScope = async <T extends { id: string }>(rows: T[]) => {
+    const ok = await scenesInTokenScope(
+      db,
+      actor,
+      rows.map((r) => r.id),
+    );
+    return rows.filter((r) => ok.has(r.id));
   };
 
   server.registerTool(
@@ -77,6 +92,7 @@ export function registerDocMcpTools(server: McpServer, db: DbLike, actor: Actor,
         }
         const role = await folderRoleFor(db, actor.user, spaceId, folderId);
         if (!role || !canEdit(role)) throw new HttpError(403, "cannot create doc here");
+        await assertInScope(db, actor, { spaceId, folderId });
 
         const id = newId("scene");
         await db.insert(schema.scenes).values({
@@ -255,6 +271,7 @@ export function registerDocMcpTools(server: McpServer, db: DbLike, actor: Actor,
         if (!folder) throw new HttpError(404, "folder not found");
         const role = await folderRoleFor(db, actor.user, folder.spaceId, folder.id);
         if (!role) throw new HttpError(404, "folder not found");
+        await assertInScope(db, actor, { spaceId: folder.spaceId, folderId: folder.id });
         const rows = await db
           .select({
             id: schema.scenes.id,
@@ -265,7 +282,8 @@ export function registerDocMcpTools(server: McpServer, db: DbLike, actor: Actor,
           })
           .from(schema.scenes)
           .where(and(eq(schema.scenes.collectionId, folder.id), isNull(schema.scenes.deletedAt)))
-          .orderBy(asc(schema.scenes.sortOrder), asc(schema.scenes.createdAt));
+          .orderBy(asc(schema.scenes.sortOrder), asc(schema.scenes.createdAt))
+          .then(inScope);
         return json({
           folder_id: folder.id,
           title: folder.name,
@@ -305,6 +323,7 @@ export function registerDocMcpTools(server: McpServer, db: DbLike, actor: Actor,
         if (!folder) throw new HttpError(404, "folder not found");
         const role = await folderRoleFor(db, actor.user, folder.spaceId, folder.id);
         if (!role || !canEdit(role)) throw new HttpError(403, "read-only folder");
+        await assertInScope(db, actor, { spaceId: folder.spaceId, folderId: folder.id });
         await db.transaction(async (tx) => {
           for (let i = 0; i < ordered_ids.length; i++) {
             const id = ordered_ids[i] as string;
@@ -345,6 +364,7 @@ export function registerDocMcpTools(server: McpServer, db: DbLike, actor: Actor,
         if (!folder) throw new HttpError(404, "folder not found");
         const role = await folderRoleFor(db, actor.user, folder.spaceId, folder.id);
         if (!role) throw new HttpError(404, "folder not found");
+        await assertInScope(db, actor, { spaceId: folder.spaceId, folderId: folder.id });
         const rows = await db
           .select({
             id: schema.scenes.id,
@@ -354,7 +374,8 @@ export function registerDocMcpTools(server: McpServer, db: DbLike, actor: Actor,
           })
           .from(schema.scenes)
           .where(and(eq(schema.scenes.collectionId, folder.id), isNull(schema.scenes.deletedAt)))
-          .orderBy(asc(schema.scenes.sortOrder), asc(schema.scenes.createdAt));
+          .orderBy(asc(schema.scenes.sortOrder), asc(schema.scenes.createdAt))
+          .then(inScope);
         return json({
           title: folder.name,
           summary_md: buildSummaryMd(folder.name, rows),
@@ -393,24 +414,12 @@ export function registerDocMcpTools(server: McpServer, db: DbLike, actor: Actor,
         }
         if (!seedText) throw new HttpError(400, "provide scene_id or query");
         const seedVec = localEmbed(seedText);
-        const candidates = await db
-          .select({
-            id: schema.scenes.id,
-            title: schema.scenes.title,
-            kind: schema.scenes.kind,
-            docMd: schema.scenes.docMd,
-          })
-          .from(schema.scenes)
-          .where(isNull(schema.scenes.deletedAt))
-          .orderBy(desc(schema.scenes.updatedAt))
-          .limit(80);
-        const accessMap = await batchScenesForUser(
-          db,
-          actor.user,
-          candidates.map((c) => c.id),
+        // candidates the user can open (access checked before the limit), then the token's scope
+        const candidates = await inScope(
+          await listAccessibleScenes(db, actor.user, { maxAccessible: 300 }),
         );
         const hits = candidates
-          .filter((c) => c.id !== scene_id && accessMap.has(c.id))
+          .filter((c) => c.id !== scene_id)
           .map((c) => {
             const score = cosineSimilarity(seedVec, localEmbed(`${c.title}\n${c.docMd ?? ""}`));
             return {

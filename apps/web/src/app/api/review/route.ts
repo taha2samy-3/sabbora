@@ -1,10 +1,10 @@
 // GET due flashcards (auto-syncing `#review` docs) & POST SM-2 rating (Phase 5).
 import { schema } from "@sabbora/db";
 import { newId } from "@sabbora/shared";
-import { and, asc, eq, isNull, lte } from "drizzle-orm";
+import { and, asc, eq, lte } from "drizzle-orm";
 import type { NextRequest } from "next/server";
 import { z } from "zod";
-import { batchScenesForUser } from "../../../lib/access.ts";
+import { batchScenesForUser, listAccessibleScenes } from "../../../lib/access.ts";
 import { getDb } from "../../../lib/db.ts";
 import {
   assertSameOrigin,
@@ -25,52 +25,44 @@ export function GET() {
     const user = await requireApiUser();
     const db = getDb();
 
-    // Discover docs containing `#review` (in body or properties.tags) and upsert flashcards
-    const docs = await db
-      .select({
-        id: schema.scenes.id,
-        docMd: schema.scenes.docMd,
-        properties: schema.scenes.properties,
-      })
-      .from(schema.scenes)
-      .where(and(eq(schema.scenes.kind, "doc"), isNull(schema.scenes.deletedAt)))
-      .limit(200);
-    const accessMap = await batchScenesForUser(
-      db,
-      user,
-      docs.map((d) => d.id),
-    );
+    // Discover the user's own accessible docs containing `#review` (access checked before the
+    // limit, so a big instance never hides them) and upsert their flashcards
+    const docs = await listAccessibleScenes(db, user, { kind: "doc", maxAccessible: 300 });
+    const fresh: (typeof schema.reviewCards.$inferInsert)[] = [];
     for (const d of docs) {
-      if (!accessMap.has(d.id)) continue;
       const tags = Array.isArray(d.properties?.tags) ? d.properties.tags.map(String) : [];
       const hasReview = tags.includes("review") || /#review\b/i.test(d.docMd ?? "");
       if (!hasReview) continue;
       for (const fc of extractFlashcards(d.docMd ?? "")) {
-        await db
-          .insert(schema.reviewCards)
-          .values({
-            id: newId("reviewCard"),
-            userId: user.id,
-            sceneId: d.id,
-            front: fc.front.slice(0, 400),
-            back: fc.back.slice(0, 1000),
-          })
-          .onConflictDoNothing({
-            target: [
-              schema.reviewCards.userId,
-              schema.reviewCards.sceneId,
-              schema.reviewCards.front,
-            ],
-          });
+        fresh.push({
+          id: newId("reviewCard"),
+          userId: user.id,
+          sceneId: d.id,
+          front: fc.front.slice(0, 400),
+          back: fc.back.slice(0, 1000),
+        });
       }
     }
+    // one statement for all new cards (existing ones are left as they are)
+    if (fresh.length)
+      await db
+        .insert(schema.reviewCards)
+        .values(fresh.slice(0, 1000))
+        .onConflictDoNothing({
+          target: [schema.reviewCards.userId, schema.reviewCards.sceneId, schema.reviewCards.front],
+        });
 
-    const due = await db
+    const dueAll = await db
       .select()
       .from(schema.reviewCards)
       .where(and(eq(schema.reviewCards.userId, user.id), lte(schema.reviewCards.dueAt, new Date())))
       .orderBy(asc(schema.reviewCards.dueAt))
-      .limit(50);
+      .limit(200);
+    // cards stay in the table, but only docs the user can still open (and not deleted) are shown
+    const still = await batchScenesForUser(db, user, [
+      ...new Set(dueAll.flatMap((c) => (c.sceneId ? [c.sceneId] : []))),
+    ]);
+    const due = dueAll.filter((c) => c.sceneId && still.has(c.sceneId)).slice(0, 50);
 
     return Response.json(
       {

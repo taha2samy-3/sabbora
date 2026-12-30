@@ -6,6 +6,7 @@ import {
   normalizeSearchText,
   parseFrontmatter,
   patchDocSection,
+  renameInlineTag,
   serializeFrontmatter,
 } from "./doc-core.ts";
 
@@ -105,5 +106,28 @@ describe("doc-core", () => {
       "# Doc\n\n## Alpha\n\nnew alpha content\n\n## Beta\nkeep beta\n",
     );
     expect(patchDocSection(md, "Missing", "x")).toBeNull();
+  });
+});
+
+describe("renameInlineTag", () => {
+  it("renames the tag and its nested children, never code, headings or longer tags", () => {
+    const md = [
+      "# Title #api",
+      "Uses #API and #api/v2, not #apix.",
+      "```",
+      "#api in code",
+      "```",
+      "(#api)",
+    ].join("\n");
+    expect(renameInlineTag(md, "api", "backend")).toBe(
+      [
+        "# Title #api",
+        "Uses #backend and #backend/v2, not #apix.",
+        "```",
+        "#api in code",
+        "```",
+        "(#backend)",
+      ].join("\n"),
+    );
   });
 });

@@ -1,6 +1,6 @@
 # Sabbora: Status & Remaining Work
 
-Last updated: 2026-12-25
+Last updated: 2026-12-30
 
 All PRs #1–#15 are merged on `main` (commit `2571bce`), covering Phase 0–6, the **70-tool / 7-prompt MCP server**, Helm chart, Excalidraw libraries + Iconify logos, single docked sidebar, comments, presentation, Docs Foundation (`0009`), Bases views, Dual-Layer Graph, Book Mode, Split View (`Doc | Canvas`), Templates, Bookmarks, Mention Notifications (`0010`), Workshop/Embeds/Layers/PPTX/`.drawio`/Offline Queue (`0011`), PDF++/Smart Connections/Web Clipper/SM-2 Review (`0012`), Git Sync/OAuth 2.1/Audit/SCIM/SMTP (`0013`), 4-shard CI E2E, and the CI Flamegraph PR bot.
 
@@ -28,9 +28,11 @@ Commit-by-commit details are in [CHANGELOG](CHANGELOG.md), individual tasks in [
 | #17 `feat/larger-board-navbar` | Larger `h-14` board & doc editor navbars (`18px` icons via `iconButton()`), dark/light-safe instant `Tip` tooltips, `AUTO \| RTL \| LTR` Doc direction toggle, Board Templates API & UI (`BUILTIN_TEMPLATES` + custom `templates`), `SplitDocPane` error/timeout handling | ✅ Merged |
 | #18 `feat/obsidian-tier1-templates-modal` | Clean 3-row New menu + `<TemplatesModal />` gallery + card `Save as template`, Obsidian Tier 1 (Hover Page Preview, `>` Action Command Palette, `tag:`/`status:`/`kind:` search operators, Aliases, Daily Note, Outgoing/Broken Links) | ✅ Merged |
 | #19 `feat/obsidian-tier2-properties-tasks-graph-composer` | Obsidian Tier 2 (`/properties` Tag Manager with global rename/merge, `/tasks` cross-doc checkbox hub, Note Composer Extract `H2` → Doc, `/graph` search, tag colors, pan/zoom & hover focus) | ✅ Merged |
-| #20 `feat/obsidian-tier3-callouts-slides-voice` | Obsidian Tier 3 (Doc Markdown Slides `/d/[id]/slides`, Footnotes & foldable callout normalization, SeaweedFS Voice Note recorder & inline `<audio>` player) | ⏳ In progress |
+| #20 `feat/obsidian-tier3-callouts-slides-voice` | Obsidian Tier 3 (Doc Markdown Slides `/d/[id]/slides`, Footnotes & foldable callout normalization, SeaweedFS Voice Note recorder & inline `<audio>` player) | ✅ Merged |
+| #21–#23 | Tasks/Tags/Templates/Daily in the UI, task/callout/alias/extract fixes, task text opens the doc, `@`/`@@` people picker | ✅ Merged (`v0.5.0-rc.1`) |
+| `fix/review-pr8-23` | Fixes from the PR #8–#23 review ([plan 0004](plans/0004-review-pr8-23-defects.md)): public embeds opt-in, MCP token scope, back-channel logout, **sharp Markdown blocks** (no stored PNG proxies + auto repair), **delete non-empty folders** (Trash batches), draw.io ids, doc restore, template images, SMTP, locks | ⏳ PR ([ADR 0051](decisions/0051-review-fixes-pr8-23.md)) |
 
-Releases: v0.1.0, v0.2.0, v0.3.0, v0.4.0 (images and Helm chart on GHCR, created with `scripts/release.sh`).
+Releases: v0.1.0, v0.2.0, v0.3.0, v0.4.0, v0.5.0-rc.1 (images and Helm chart on GHCR, created with `scripts/release.sh`).
 
 ## What's Done
 
@@ -136,5 +138,5 @@ Releases: v0.1.0, v0.2.0, v0.3.0, v0.4.0 (images and Helm chart on GHCR, created
 ### Open Bugs
 | ID | Issue | Status |
 |---|---|---|
-| BUG-10 | A large Markdown block (1734×3132) rendered as a gray rectangle instead of its content | Guarded in PR #8: dimensions clamped `<= 2048 px` / `<= 4 MP` + `img.decode()` verification + `1×` DPR retry ([ADR 0044](decisions/0044-phase-a-ui-perf-followme.md)) |
-| BUG-9 | Zooming a large Markdown block is sluggish (~280ms per step) | Improved in PR #8: oversized SVGs (`>= 1 MB`, `>= 1.5M px`, or `> 2048 px`) rasterize once into a DPR-capped PNG proxy inside 64 MB LRU cache while normal font-embedded blocks stay crisp SVG ([ADR 0044](decisions/0044-phase-a-ui-perf-followme.md)); re-measure at 4× CPU throttle |
+| BUG-10 | A large Markdown block (1734×3132) rendered as a gray rectangle instead of its content | Guarded in PR #8: dimensions clamped `<= 2048 px` / `<= 4 MP` + `img.decode()` verification + `1×` DPR retry ([ADR 0044](decisions/0044-phase-a-ui-perf-followme.md)) Revised 2026-12-30 ([plan 0004](plans/0004-review-pr8-23-defects.md) A1): the capped PNG made long blocks blurry for everyone; boards now always store the SVG, proxies are on-screen only for SVGs ≥ 1 MB at 2–4× |
+| BUG-9 | Zooming a large Markdown block is sluggish (~280ms per step) | Improved in PR #8: oversized SVGs (`>= 1 MB`, `>= 1.5M px`, or `> 2048 px`) rasterize once into a DPR-capped PNG proxy inside 64 MB LRU cache while normal font-embedded blocks stay crisp SVG ([ADR 0044](decisions/0044-phase-a-ui-perf-followme.md)); re-measure at 4× CPU throttle Revised 2026-12-30 ([plan 0004](plans/0004-review-pr8-23-defects.md) A1): the capped PNG made long blocks blurry for everyone; boards now always store the SVG, proxies are on-screen only for SVGs ≥ 1 MB at 2–4× |

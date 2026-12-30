@@ -62,7 +62,7 @@ export function parseDrawioXml(xml: string): SimpleElement[] {
     throw new Error("DOCTYPE/ENTITY declarations are not allowed in draw.io XML");
   }
   if (!/<mxGraphModel\b/i.test(xml)) {
-    throw new Error("Expected uncompressed <mxGraphModel> XML");
+    throw new Error("not a draw.io diagram (expected <mxGraphModel> or <mxfile>)");
   }
   const elements: SimpleElement[] = [];
   const centers = new Map<string, { x: number; y: number }>();
@@ -241,4 +241,60 @@ export function exportToDrawioXml(title: string, elements: Record<string, unknow
   }
 
   return `<?xml version="1.0" encoding="UTF-8"?>\n<mxfile host="Sabbora"><diagram name="${escXml(title)}"><mxGraphModel dx="1200" dy="800" grid="1" gridSize="10" page="1" pageWidth="1600" pageHeight="1000"><root>${cells.join("")}</root></mxGraphModel></diagram></mxfile>\n`;
+}
+
+/**
+ * draw.io saves diagrams compressed by default: `<diagram>` holds
+ * base64(deflateRaw(encodeURIComponent(<mxGraphModel …>))). Expand them so the parser sees plain
+ * XML. `inflateRaw` is passed in (node:zlib on the server) to keep this module pure.
+ */
+export function expandCompressedDiagrams(
+  xml: string,
+  inflateRaw: (bytes: Uint8Array) => string,
+): string {
+  if (/<mxGraphModel\b/i.test(xml)) return xml;
+  return xml.replace(/<diagram\b([^>]*)>([\s\S]*?)<\/diagram>/gi, (whole, attrs, body) => {
+    const text = String(body).trim();
+    if (!text || text.startsWith("<")) return whole;
+    try {
+      const raw = inflateRaw(Uint8Array.from(Buffer.from(text, "base64")));
+      return `<diagram${attrs}>${decodeURIComponent(raw)}</diagram>`;
+    } catch {
+      throw new Error("could not read the compressed draw.io diagram");
+    }
+  });
+}
+
+/**
+ * Give imported elements fresh ids (draw.io ids are "2", "3"… and repeat across files and
+ * imports, which made elements overwrite each other) and fresh random version nonces/seeds, so
+ * collaborators' copies always take them. Labels and arrow bindings follow their shapes.
+ */
+export function withFreshIds(
+  elements: SimpleElement[],
+  makeId: () => string,
+  random: () => number = Math.random,
+): SimpleElement[] {
+  const map = new Map<string, string>();
+  for (const e of elements) map.set(e.id, makeId());
+  const remap = (id: unknown) => (typeof id === "string" ? (map.get(id) ?? id) : id);
+  const nonce = () => Math.floor(random() * 2 ** 31);
+  return elements.map((e) => {
+    const out: SimpleElement = {
+      ...e,
+      id: map.get(e.id) as string,
+      seed: nonce(),
+      versionNonce: nonce(),
+      updated: Date.now(),
+    };
+    if (e.containerId) out.containerId = remap(e.containerId);
+    if (e.startBinding)
+      out.startBinding = {
+        ...e.startBinding,
+        elementId: remap(e.startBinding.elementId) as string,
+      };
+    if (e.endBinding)
+      out.endBinding = { ...e.endBinding, elementId: remap(e.endBinding.elementId) as string };
+    return out;
+  });
 }

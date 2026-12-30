@@ -9,7 +9,7 @@ import { audit } from "../../../lib/audit.ts";
 import { getDb } from "../../../lib/db.ts";
 import { HttpError, handle, readBody } from "../../../lib/http.ts";
 import { reindexScene } from "../../../lib/search-index.ts";
-import { listSpacesForActor } from "../../../lib/workspace-ops.ts";
+import { assertInScope, listSpacesForActor } from "../../../lib/workspace-ops.ts";
 
 const clipSchema = z.object({
   url: z
@@ -41,17 +41,11 @@ export function POST(req: NextRequest) {
       if (!writable) throw new HttpError(403, "no writable space available");
       spaceId = writable.id;
     }
-    if (actor.allowedSpaceIds && !actor.allowedSpaceIds.includes(spaceId)) {
-      throw new HttpError(403, "token does not allow this space");
+    if (folderId && !(await collectionInSpace(db, folderId, spaceId))) {
+      throw new HttpError(404, "folder not found");
     }
-    if (folderId) {
-      if (actor.allowedCollectionIds && !actor.allowedCollectionIds.includes(folderId)) {
-        throw new HttpError(403, "token does not allow this folder");
-      }
-      if (!(await collectionInSpace(db, folderId, spaceId))) {
-        throw new HttpError(404, "folder not found");
-      }
-    }
+    // same scope rule as the MCP tools: the folder (or one above it) must be in the token's scope
+    await assertInScope(db, actor, { spaceId, folderId });
     const role = await folderRoleFor(db, actor.user, spaceId, folderId);
     if (!canEdit(role)) throw new HttpError(403, "cannot create doc here");
 

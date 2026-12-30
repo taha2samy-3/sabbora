@@ -89,6 +89,10 @@ app.kubernetes.io/component: {{ index . 1 }}
   value: {{ .Values.policy.maxLinkRole | quote }}
 - name: SHARE_LINK_MAX_DAYS
   value: {{ .Values.policy.shareLinkMaxDays | quote }}
+- name: PUBLIC_EMBEDS_ENABLED
+  value: {{ .Values.policy.publicEmbedsEnabled | quote }}
+- name: EMBED_FRAME_ANCESTORS
+  value: {{ .Values.policy.embedFrameAncestors | quote }}
 - name: ALLOW_SHARE_WITH_GUESTS
   value: {{ .Values.policy.allowShareWithGuests | quote }}
 - name: ALLOW_MEMBER_CREATE_GROUPS

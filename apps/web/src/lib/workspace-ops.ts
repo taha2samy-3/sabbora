@@ -14,9 +14,11 @@ import type { Actor } from "./mcp/board-ops.ts";
 import {
   chainOf as chainFrom,
   hasTokenScope,
+  isBatchMember,
   isWithinTokenScope,
   scopeView,
   splitFolderPath,
+  subtreeOf,
   type TokenScopeLimits,
 } from "./workspace-path.ts";
 
@@ -38,7 +40,7 @@ async function folderParents(db: DbLike, spaceIds: string[]) {
  * 403 unless a scoped token may touch this space/folder/board. `chain` overrides the folder
  * chain (e.g. for a deleted folder, or a folder's place after a move).
  */
-async function assertInScope(
+export async function assertInScope(
   db: DbLike,
   actor: TokenScopeLimits,
   target: { spaceId: string; folderId?: string | null; sceneId?: string; chain?: string[] },
@@ -827,18 +829,24 @@ export async function listTrashOp(db: DbLike, actor: Actor, spaceId?: string) {
       .orderBy(desc(schema.collections.deletedAt))
       .limit(100),
   ]);
-  let shownBoards = boards;
-  let shownFolders = folders;
+  // a folder deleted with everything inside it is listed once: hide the items of its batch
+  const deletedFolderAt = await deletedFoldersIn(db, editableSpaces);
+  let shownBoards = boards.filter(
+    (b) => !isBatchMember(b.collectionId, b.deletedAt, deletedFolderAt),
+  );
+  let shownFolders = folders.filter(
+    (f) => !isBatchMember(f.parentId, f.deletedAt, deletedFolderAt),
+  );
   if (hasTokenScope(actor)) {
     const parents = await folderParents(db, editableSpaces);
-    shownBoards = boards.filter((b) =>
+    shownBoards = shownBoards.filter((b) =>
       isWithinTokenScope(actor, {
         spaceId: b.spaceId,
         folderChainIds: chainFrom(parents, b.collectionId),
         sceneId: b.id,
       }),
     );
-    shownFolders = folders.filter((f) =>
+    shownFolders = shownFolders.filter((f) =>
       isWithinTokenScope(actor, { spaceId: f.spaceId, folderChainIds: chainFrom(parents, f.id) }),
     );
   }
@@ -856,6 +864,150 @@ export async function listTrashOp(db: DbLike, actor: Actor, spaceId?: string) {
       deleted_at: f.deletedAt?.toISOString(),
     })),
   };
+}
+
+/** deleted folder id → the instant it was deleted, for these spaces */
+async function deletedFoldersIn(db: DbLike, spaceIds: string[]) {
+  if (!spaceIds.length) return new Map<string, number>();
+  const rows = await db
+    .select({ id: schema.collections.id, deletedAt: schema.collections.deletedAt })
+    .from(schema.collections)
+    .where(
+      and(inArray(schema.collections.spaceId, spaceIds), isNotNull(schema.collections.deletedAt)),
+    )
+    .limit(5000);
+  return new Map(rows.map((r) => [r.id, (r.deletedAt as Date).getTime()] as const));
+}
+
+/**
+ * Bring back the deleted folders above `folderId` (just those folders, not what else they held),
+ * so a restored item is never left inside a folder nobody can see. A folder purged for good is
+ * skipped: the item below it moves up to the space root.
+ */
+async function restoreAncestors(
+  db: DbLike,
+  spaceId: string,
+  item: { kind: "scene" | "collection"; id: string; parentId: string | null },
+) {
+  const rows = await db
+    .select({
+      id: schema.collections.id,
+      parentId: schema.collections.parentId,
+      deletedAt: schema.collections.deletedAt,
+    })
+    .from(schema.collections)
+    .where(eq(schema.collections.spaceId, spaceId));
+  const byId = new Map(rows.map((r) => [r.id, r] as const));
+  let childKind = item.kind;
+  let childId = item.id;
+  let at = item.parentId;
+  for (let i = 0; at && i < 50; i++) {
+    const folder = byId.get(at);
+    if (!folder) {
+      // the parent is gone for good: the child moves to the space root
+      if (childKind === "scene")
+        await db
+          .update(schema.scenes)
+          .set({ collectionId: null })
+          .where(eq(schema.scenes.id, childId));
+      else
+        await db
+          .update(schema.collections)
+          .set({ parentId: null })
+          .where(eq(schema.collections.id, childId));
+      return;
+    }
+    if (folder.deletedAt)
+      await db
+        .update(schema.collections)
+        .set({ deletedAt: null })
+        .where(eq(schema.collections.id, folder.id));
+    childKind = "collection";
+    childId = folder.id;
+    at = folder.parentId ?? null;
+  }
+}
+
+/**
+ * The folders and boards deleted together with this folder (same instant, inside its tree):
+ * what restoring or purging the folder acts on.
+ */
+export async function folderTrashBatch(
+  db: DbLike,
+  folder: { id: string; spaceId: string; deletedAt: Date },
+) {
+  const rows = await db
+    .select({
+      id: schema.collections.id,
+      parentId: schema.collections.parentId,
+      deletedAt: schema.collections.deletedAt,
+    })
+    .from(schema.collections)
+    .where(eq(schema.collections.spaceId, folder.spaceId));
+  const at = folder.deletedAt.getTime();
+  const parents = new Map(rows.map((r) => [r.id, r.parentId ?? null] as const));
+  const deletedAt = new Map(rows.map((r) => [r.id, r.deletedAt?.getTime() ?? null] as const));
+  const folderIds = subtreeOf(parents, folder.id).filter((id) => deletedAt.get(id) === at);
+  const scenes = folderIds.length
+    ? await db
+        .select({ id: schema.scenes.id })
+        .from(schema.scenes)
+        .where(
+          and(
+            inArray(schema.scenes.collectionId, folderIds),
+            eq(schema.scenes.deletedAt, folder.deletedAt),
+          ),
+        )
+    : [];
+  return { folderIds, sceneIds: scenes.map((r) => r.id) };
+}
+
+/**
+ * Delete a folder with everything inside it: its folders and boards go to Trash at one instant,
+ * so Restore brings the whole tree back (plan 0004 B1). Needs edit rights on the folder.
+ */
+export async function deleteFolderTreeOp(
+  db: DbLike,
+  actor: Actor,
+  spaceId: string,
+  folderId: string,
+) {
+  if (actor.scope !== "write") throw new HttpError(403, "this token is read-only");
+  const folder = await collectionInSpace(db, folderId, spaceId);
+  if (!folder) throw new HttpError(404, "folder not found");
+  const role = await folderRoleFor(db, actor.user, spaceId, folderId);
+  if (!canEdit(role)) throw new HttpError(403, "you cannot delete this folder");
+  await assertInScope(db, actor, { spaceId, folderId });
+  const now = new Date();
+  const result = await db.transaction(async (tx) => {
+    const live = await tx
+      .select({ id: schema.collections.id, parentId: schema.collections.parentId })
+      .from(schema.collections)
+      .where(and(eq(schema.collections.spaceId, spaceId), isNull(schema.collections.deletedAt)));
+    const folderIds = subtreeOf(
+      new Map(live.map((r) => [r.id, r.parentId ?? null] as const)),
+      folderId,
+    );
+    const boards = await tx
+      .update(schema.scenes)
+      .set({ deletedAt: now, updatedAt: now, updatedBy: actor.user.id })
+      .where(and(inArray(schema.scenes.collectionId, folderIds), isNull(schema.scenes.deletedAt)))
+      .returning({ id: schema.scenes.id });
+    await tx
+      .update(schema.collections)
+      .set({ deletedAt: now })
+      .where(and(inArray(schema.collections.id, folderIds), isNull(schema.collections.deletedAt)));
+    return { folders: folderIds.length, boards: boards.length };
+  });
+  await audit(db, {
+    actorType: "user",
+    actorId: actor.user.id,
+    action: "collection.deleted",
+    targetType: "collection",
+    targetId: folderId,
+    metadata: { name: folder.name, ...result },
+  });
+  return { ok: true as const, ...result, parentId: folder.parentId ?? null };
 }
 
 /** Restore a soft-deleted board or folder back to its space. */
@@ -889,6 +1041,11 @@ export async function restoreItemOp(
       .update(schema.scenes)
       .set({ deletedAt: null, updatedAt: new Date(), updatedBy: actor.user.id })
       .where(eq(schema.scenes.id, id));
+    await restoreAncestors(db, s.spaceId, {
+      kind: "scene",
+      id,
+      parentId: s.collectionId ?? null,
+    });
     await audit(db, {
       actorType: "user",
       actorId: actor.user.id,
@@ -901,6 +1058,7 @@ export async function restoreItemOp(
   const [f] = await db
     .select({
       spaceId: schema.collections.spaceId,
+      parentId: schema.collections.parentId,
       deletedAt: schema.collections.deletedAt,
     })
     .from(schema.collections)
@@ -911,15 +1069,34 @@ export async function restoreItemOp(
   if (!role || !canEdit(role)) throw new HttpError(403, "cannot restore this folder");
   const parents = await folderParents(db, [f.spaceId]);
   await assertInScope(db, actor, { spaceId: f.spaceId, chain: chainFrom(parents, id) });
-  await db.update(schema.collections).set({ deletedAt: null }).where(eq(schema.collections.id, id));
+  // the whole tree that was deleted with it comes back together
+  const batch = await folderTrashBatch(db, { id, spaceId: f.spaceId, deletedAt: f.deletedAt });
+  await db.transaction(async (tx) => {
+    await tx
+      .update(schema.collections)
+      .set({ deletedAt: null })
+      .where(inArray(schema.collections.id, batch.folderIds));
+    if (batch.sceneIds.length)
+      await tx
+        .update(schema.scenes)
+        .set({ deletedAt: null, updatedAt: new Date(), updatedBy: actor.user.id })
+        .where(inArray(schema.scenes.id, batch.sceneIds));
+  });
+  await restoreAncestors(db, f.spaceId, { kind: "collection", id, parentId: f.parentId ?? null });
   await audit(db, {
     actorType: "user",
     actorId: actor.user.id,
     action: "collection.restored",
     targetType: "collection",
     targetId: id,
+    metadata: { folders: batch.folderIds.length, boards: batch.sceneIds.length },
   });
-  return { ok: true, kind, id };
+  return {
+    ok: true,
+    kind,
+    id,
+    restored: { folders: batch.folderIds.length, boards: batch.sceneIds.length },
+  };
 }
 
 /** The user's personal space id (404 before their first sign-in). */

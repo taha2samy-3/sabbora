@@ -4,7 +4,10 @@ import { schema } from "@sabbora/db";
 import { and, eq, isNull } from "drizzle-orm";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { sceneForUser } from "../../../lib/access.ts";
 import { getDb } from "../../../lib/db.ts";
+import { canPublishEmbed } from "../../../lib/embeds.ts";
+import { getEnv } from "../../../lib/env.ts";
 import { DocPreview } from "../../d/[sceneId]/doc-preview.tsx";
 
 export const dynamic = "force-dynamic";
@@ -13,6 +16,7 @@ type Props = { params: Promise<{ token: string }> };
 
 export default async function EmbedPage({ params }: Props) {
   const { token } = await params;
+  if (!getEnv().PUBLIC_EMBEDS_ENABLED) notFound();
   if (!token.startsWith("sbe_") || token.length < 16) notFound();
   const hash = createHash("sha256").update(token).digest("hex");
   const db = getDb();
@@ -34,7 +38,22 @@ export default async function EmbedPage({ params }: Props) {
     .limit(1);
 
   if (!row) notFound();
-  if (row.embed.expiresAt && row.embed.expiresAt.getTime() < Date.now()) notFound();
+  // embeds made before expiry was required never expire: treat them as expired
+  if (!row.embed.expiresAt || row.embed.expiresAt.getTime() < Date.now()) notFound();
+  // the link lives only while its creator still owns the board (moved, unshared, left the company)
+  if (!row.embed.createdBy) notFound();
+  const [creator] = await db
+    .select({
+      id: schema.users.id,
+      instanceRole: schema.users.instanceRole,
+      status: schema.users.status,
+    })
+    .from(schema.users)
+    .where(eq(schema.users.id, row.embed.createdBy))
+    .limit(1);
+  if (creator?.status !== "active") notFound();
+  const creatorAccess = await sceneForUser(db, creator, row.scene.id);
+  if (!canPublishEmbed(creatorAccess?.role)) notFound();
 
   const { scene } = row;
   const elements = (scene.data?.elements ?? []) as Record<string, unknown>[];

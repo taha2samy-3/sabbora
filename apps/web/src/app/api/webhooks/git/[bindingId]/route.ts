@@ -1,7 +1,9 @@
 // Living Git Sync webhook receiver (GitHub HMAC SHA-256 / GitLab token timing-safe check).
 import { schema } from "@sabbora/db";
-import { eq, sql } from "drizzle-orm";
+import { canEdit } from "@sabbora/shared";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import type { NextRequest } from "next/server";
+import { sceneForUser } from "../../../../../lib/access.ts";
 import { audit } from "../../../../../lib/audit.ts";
 import { decrypt, safeEqual } from "../../../../../lib/crypto.ts";
 import { getDb } from "../../../../../lib/db.ts";
@@ -49,19 +51,43 @@ export function POST(req: NextRequest, { params }: Ctx) {
     }
 
     const commitSha = payload.after ?? payload.checkout_sha ?? null;
-    const [scene] = await db
-      .select()
-      .from(schema.scenes)
-      .where(eq(schema.scenes.id, binding.sceneId))
-      .limit(1);
-    if (!scene) throw new HttpError(404, "linked scene not found");
+    // the binding acts for the person who made it: only while they can still edit the doc
+    const [creator] = binding.createdBy
+      ? await db
+          .select({
+            id: schema.users.id,
+            instanceRole: schema.users.instanceRole,
+            status: schema.users.status,
+          })
+          .from(schema.users)
+          .where(eq(schema.users.id, binding.createdBy))
+          .limit(1)
+      : [];
+    const access =
+      creator?.status === "active" ? await sceneForUser(db, creator, binding.sceneId) : null;
+    if (!access) throw new HttpError(404, "linked doc not found");
+    if (!canEdit(access.role))
+      throw new HttpError(403, "the binding's owner can no longer edit this doc");
+    const scene = access.scene;
 
     if (scene.kind === "doc" && typeof payload.markdown === "string") {
-      const nextMd = replaceManagedBlock(scene.docMd ?? "", payload.markdown);
-      await db
-        .update(schema.scenes)
-        .set({ docMd: nextMd, version: sql`${schema.scenes.version} + 1`, updatedAt: new Date() })
-        .where(eq(schema.scenes.id, scene.id));
+      const markdown = payload.markdown;
+      await db.transaction(async (tx) => {
+        const [cur] = await tx
+          .select({ docMd: schema.scenes.docMd })
+          .from(schema.scenes)
+          .where(and(eq(schema.scenes.id, scene.id), isNull(schema.scenes.deletedAt)))
+          .for("update");
+        if (!cur) throw new HttpError(404, "linked doc not found");
+        await tx
+          .update(schema.scenes)
+          .set({
+            docMd: replaceManagedBlock(cur.docMd ?? "", markdown),
+            version: sql`${schema.scenes.version} + 1`,
+            updatedAt: new Date(),
+          })
+          .where(eq(schema.scenes.id, scene.id));
+      });
       void reindexScene(db, scene.id).catch(() => undefined);
     }
 

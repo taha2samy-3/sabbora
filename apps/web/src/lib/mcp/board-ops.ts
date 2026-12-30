@@ -3,7 +3,7 @@
 // token scope limits, per-board serialization queue, checkpoints, and image deduplication.
 import "server-only";
 import { createHash } from "node:crypto";
-import { type DbLike, schema } from "@sabbora/db";
+import { type DbLike, type SceneData, schema } from "@sabbora/db";
 import { folderChain } from "@sabbora/db/access";
 import {
   canComment,
@@ -463,7 +463,7 @@ export async function createCheckpointOp(
     sceneId,
     label: label.trim().slice(0, 200) || "Checkpoint",
     source,
-    data: scene.data,
+    data: snapshotOf(scene),
     actorId: actor.user.id,
   });
   return { id, scene_id: sceneId, label, source };
@@ -494,6 +494,24 @@ export async function listVersionsOp(db: DbLike, actor: Actor, sceneId: string, 
   }));
 }
 
+/** A scene's snapshot for a checkpoint: docs keep their Markdown and properties with it. */
+function snapshotOf(scene: {
+  kind: string;
+  data: SceneData;
+  docMd: string | null;
+  properties: Record<string, unknown> | null;
+}): SceneData {
+  if (scene.kind !== "doc") return scene.data;
+  return {
+    ...scene.data,
+    appState: {
+      ...(scene.data.appState ?? {}),
+      docMd: scene.docMd ?? "",
+      properties: scene.properties ?? {},
+    },
+  };
+}
+
 /** Restore a board to a saved checkpoint snapshot (saves a backup checkpoint first). */
 export async function restoreVersionOp(
   db: DbLike,
@@ -522,11 +540,12 @@ export async function restoreVersionOp(
       sceneId,
       label: `Before restore to "${ver.label}"`.slice(0, 200),
       source: "auto",
-      data: current.data,
+      data: snapshotOf(current),
       actorId: actor.user.id,
     });
     // versions above the current ones, deletions for newer elements: open editors converge
     // on the checkpoint instead of saving their newer copies back over it
+    const savedDoc = (ver.data.appState ?? {}) as { docMd?: unknown; properties?: unknown };
     const plan = restorePlan(
       current.data.elements as El[],
       current.data.tombstones ?? [],
@@ -540,6 +559,13 @@ export async function restoreVersionOp(
           appState: ver.data.appState ?? current.data.appState,
           tombstones: plan.tombstones,
         },
+        // a doc's text lives in doc_md: bring it (and its properties) back too (plan 0004 D2)
+        ...(current.kind === "doc" && typeof savedDoc.docMd === "string"
+          ? { docMd: savedDoc.docMd }
+          : {}),
+        ...(current.kind === "doc" && savedDoc.properties && typeof savedDoc.properties === "object"
+          ? { properties: savedDoc.properties as Record<string, unknown> }
+          : {}),
         version: sql`${schema.scenes.version} + 1`,
         updatedAt: new Date(),
         updatedBy: actor.user.id,

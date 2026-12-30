@@ -99,6 +99,12 @@ Status: ✅ Done & verified · 🟨 Partially done · ⏳ In progress · ⬜ Not
 | `8e3ef6d` (PR #19) | **Obsidian Tier 2:** Global `/properties` Tag Manager (transactional rename/merge), `/tasks` cross-doc checkbox hub, Note Composer (`H2` → Doc + `![[doc:...]]`), `/graph` search/tag colors/pan/zoom/focus. | |
 | (PR #20) | **Obsidian Tier 3:** Doc Markdown Slides (`/d/[id]/slides`), Footnotes & foldable callout markers, SeaweedFS Voice Notes (`POST/GET /api/scenes/[id]/audio` + inline `<audio>`). | |
 
+### 2026-12-30
+
+| Commit | What was built | Reference |
+|---|---|---|
+| `fix/review-pr8-23` | **Fixes from the PR #8–#23 review.**<br>- **Drawing quality:** Markdown blocks always store their vector SVG. Bitmap proxies are on-screen only, for SVGs ≥ 1 MB, at 2–4× resolution. Blocks stored as blurry PNGs re-render sharp when an editor opens the board. Thumbnails are 960 px.<br>- **Folders:** Deleting a non-empty folder moves the whole tree to Trash as one batch. Restore brings it back, along with any deleted parent folders. Purge removes the batch.<br>- **Security:** Public embeds are opt-in (`PUBLIC_EMBEDS_ENABLED`), owners only, always expire, and can be framed only by `EMBED_FRAME_ANCESTORS`. MCP doc/book/related tools and the Web Clipper honor token scope. Back-channel logout checks `aud`/`iat`/`jti`. Review cards re-check access. Extract needs folder edit rights. The git webhook acts only while its creator can edit. Audio uploads are checked by magic bytes.<br>- **Integrity:** draw.io import uses fresh ids, reads compressed files, and appends under a lock. Doc checkpoints keep and restore `docMd`. Templates carry their images. Votes, Daily notes and tag rename are race-safe, and tag rename also renames inline `#tags`. The review deck finds the user's own docs. The SMTP sender checks replies, supports `SMTP_URL`/TLS/AUTH and encodes subjects. Bad JSON gets a 400. Follow-me viewport events are throttled | [plan 0004](plans/0004-review-pr8-23-defects.md), [ADR 0051](decisions/0051-review-fixes-pr8-23.md) |
+
 ## Bugs
 
 | ID | Issue | Status |

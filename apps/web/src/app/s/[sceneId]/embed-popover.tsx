@@ -68,9 +68,13 @@ export function BoardActionsMenu({
     const res = await fetch("/api/embeds", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ sceneId, label: "External embed", expiresInDays: 90 }),
+      body: JSON.stringify({ sceneId, label: "External embed", expiresInDays: 30 }),
     });
-    if (!res.ok) return;
+    if (!res.ok) {
+      const err = (await res.json().catch(() => ({}))) as { error?: string };
+      setMsg(err.error ?? "Could not create the embed");
+      return;
+    }
     const out = (await res.json()) as { url: string };
     const abs = `${window.location.origin}${out.url}`;
     setEmbedSnippet(`<iframe src="${abs}" width="800" height="500" loading="lazy"></iframe>`);

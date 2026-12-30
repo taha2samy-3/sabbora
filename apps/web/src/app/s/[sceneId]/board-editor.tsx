@@ -49,6 +49,7 @@ import { HistoryPanel } from "./history/history-panel.tsx";
 import { LayersPanel } from "./layers-panel.tsx";
 import { useLive } from "./live.ts";
 import { MarkdownBlocks } from "./markdown/markdown-blocks.tsx";
+import { persistableFile } from "./markdown/render-proxy.ts";
 import { Minimap } from "./minimap.tsx";
 import { NotesPanel } from "./notes/notes-panel.tsx";
 import { PresentationPanel } from "./presentation/presentation-panel.tsx";
@@ -248,7 +249,7 @@ export function BoardEditor(props: Props) {
       appState: { ...api.getAppState(), exportBackground: true },
       files: api.getFiles(),
       mimeType: "image/png",
-      maxWidthOrHeight: 480,
+      maxWidthOrHeight: 960, // sharp on 2x screens: cards and hover previews show ~330-480 px
     });
     await fetch(`/api/scenes/${sceneId}/thumbnail`, {
       method: "PUT",
@@ -305,8 +306,10 @@ export function BoardEditor(props: Props) {
         const worker = async () => {
           while (cursor < missingIds.length) {
             const fileId = missingIds[cursor++] as string;
-            const file = files[fileId];
-            if (!file) continue;
+            const shown = files[fileId];
+            if (!shown) continue;
+            // a Markdown block may show a bitmap proxy: always store its vector SVG (plan 0004 A1)
+            const file = persistableFile(fileId, shown);
             const blob = await (await fetch(file.dataURL)).blob();
             const res = await fetch(`/api/scenes/${sceneId}/files/${encodeURIComponent(fileId)}`, {
               method: "PUT",

@@ -444,10 +444,8 @@ export default async function SpacePage({ params, searchParams }: Props) {
           />
         ) : (
           <>
-            {error === "folder_not_empty" && (
-              <Alert>
-                Only empty folders can be deleted. Move or delete its boards and folders first.
-              </Alert>
+            {error === "folder_forbidden" && (
+              <Alert>You need edit access to that folder to delete it.</Alert>
             )}
             {!search && <BookmarksStrip />}
             {search && (
@@ -521,7 +519,7 @@ export default async function SpacePage({ params, searchParams }: Props) {
                                   <input type="hidden" name="spaceId" value={spaceId} />
                                   <input type="hidden" name="folderId" value={f.id} />
                                   <ConfirmButton
-                                    message={`Delete folder “${f.name}”?`}
+                                    message={`Delete folder “${f.name}” and everything inside it? Its boards and folders move to Trash and can be restored together.`}
                                     className={menuDanger}
                                   >
                                     <Trash2 className="h-4 w-4" aria-hidden />

@@ -5,7 +5,7 @@ import { canEdit, newId } from "@sabbora/shared";
 import { and, eq, sql } from "drizzle-orm";
 import type { NextRequest } from "next/server";
 import { z } from "zod";
-import { sceneForUser } from "../../../../../lib/access.ts";
+import { folderRoleFor, sceneForUser } from "../../../../../lib/access.ts";
 import { getDb } from "../../../../../lib/db.ts";
 import {
   assertSameOrigin,
@@ -33,6 +33,16 @@ export function POST(req: NextRequest, { params }: Ctx) {
     const access = await sceneForUser(db, user, sceneId);
     if (access?.scene.kind !== "doc") throw new HttpError(404, "doc not found");
     if (!canEdit(access.role)) throw new HttpError(403, "read-only access");
+    // the new doc goes next to this one: editing this doc (maybe through a share on it alone)
+    // is not enough, you must be able to add items to its folder
+    const folderRole = await folderRoleFor(
+      db,
+      user,
+      access.scene.spaceId,
+      access.scene.collectionId ?? null,
+    );
+    if (!canEdit(folderRole))
+      throw new HttpError(403, "you cannot add docs to this folder; ask for edit access to it");
 
     const parsed = bodySchema.safeParse(
       JSON.parse(new TextDecoder().decode(await readBody(req, 4096))),

@@ -37,6 +37,10 @@ root:
 policy:
   maxLinkRole: commenter # viewer | commenter | editor
   shareLinkMaxDays: 30
+  # public read-only embeds (/embed/<token>, no sign-in): owners only, expire within shareLinkMaxDays
+  publicEmbedsEnabled: false
+  # origins allowed to frame /embed/* (space separated); empty = this app only
+  embedFrameAncestors: ""
   allowShareWithGuests: false
   allowMemberCreateGroups: true
   apiTokenMaxDays: 90

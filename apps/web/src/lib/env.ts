@@ -64,6 +64,14 @@ const schema = z.object({
   MAX_LINK_ROLE: z.enum(["viewer", "commenter", "editor"]).default("commenter"),
   /** share links last at most this many days (spec 04 §6.5) */
   SHARE_LINK_MAX_DAYS: z.coerce.number().int().min(1).max(365).default(30),
+  /**
+   * Public read-only embeds (`/embed/<token>`, ADR 0048): anyone with the link can read the board
+   * without signing in. Off by default; when on, only owners create them and they always expire
+   * within SHARE_LINK_MAX_DAYS.
+   */
+  PUBLIC_EMBEDS_ENABLED: bool(false),
+  /** origins allowed to frame `/embed/*` (space separated CSP sources); empty = this app only */
+  EMBED_FRAME_ANCESTORS: z.string().default(""),
   /** sharing with guests (instance policy, spec 04 §6.3) */
   ALLOW_SHARE_WITH_GUESTS: bool(false),
   /** members may create local groups (ADR 0019) */
@@ -103,9 +111,15 @@ const schema = z.object({
 
   /** Phase 6 enterprise integrations (all optional; disabled safely when unset). */
   SCIM_BEARER_TOKEN: z.string().default(""),
+  /** smtp://host:port or smtps://user:password@host:465 (used when SMTP_HOST is empty) */
+  SMTP_URL: z.string().default(""),
   SMTP_HOST: z.string().default(""),
   SMTP_PORT: z.coerce.number().int().min(1).max(65535).default(1025),
   SMTP_FROM: z.string().default("noreply@sabbora.localhost"),
+  /** implicit TLS (usually port 465); needed for SMTP_USER/SMTP_PASSWORD */
+  SMTP_SECURE: bool(false),
+  SMTP_USER: z.string().default(""),
+  SMTP_PASSWORD: z.string().default(""),
   AUDIT_WEBHOOK_URL: z.union([z.url(), z.literal("")]).default(""),
 
   ROOT_EMAIL: z.email(),

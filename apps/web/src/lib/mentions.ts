@@ -4,7 +4,7 @@ import { sceneAccess } from "@sabbora/db/access";
 import { newId } from "@sabbora/shared";
 import { inArray } from "drizzle-orm";
 import { getEnv } from "./env.ts";
-import { dispatchWorkerJob } from "./smtp-notify.ts";
+import { dispatchWorkerJob, smtpConfig } from "./smtp-notify.ts";
 
 const USER_LINK_RE = /\/u\/(usr_[0-9a-z]{20})\b/g;
 
@@ -83,9 +83,10 @@ export async function emitNotifications(
     })),
   );
 
-  // Best-effort SMTP delivery via Mailpit/corporate relay when SMTP_HOST is configured.
+  // Best-effort SMTP delivery via Mailpit/corporate relay when SMTP_HOST or SMTP_URL is set.
   const env = getEnv();
-  if (env.SMTP_HOST) {
+  const smtp = smtpConfig(env);
+  if (smtp) {
     for (const userId of validIds) {
       const to = validEmails.get(userId);
       if (!to) continue;
@@ -96,7 +97,14 @@ export async function emitNotifications(
           subject: input.title,
           body: `${snippet}\n\nOpen: ${env.APP_URL}${input.url}`,
         },
-        { smtpHost: env.SMTP_HOST, smtpPort: env.SMTP_PORT, smtpFrom: env.SMTP_FROM },
+        {
+          smtpHost: smtp.host,
+          smtpPort: smtp.port,
+          smtpFrom: env.SMTP_FROM,
+          smtpSecure: smtp.secure,
+          smtpUser: smtp.user,
+          smtpPassword: smtp.password,
+        },
       ).catch(() => undefined);
     }
   }
