@@ -42,7 +42,7 @@ import {
   claimPendingRender,
   releasePendingRender,
 } from "../live.ts";
-import { resolveBlockDisplayAsset } from "./render-proxy.ts";
+import { isOnScreenProxy, resolveBlockDisplayAsset, stampBlockSvg } from "./render-proxy.ts";
 
 type ExcalidrawModule = typeof import("@excalidraw/excalidraw");
 
@@ -186,8 +186,9 @@ export function MarkdownBlocks({
     ) => {
       const seq = (renderSeq.current.get(target.id) ?? 0) + 1;
       renderSeq.current.set(target.id, seq);
-      const r = await renderMarkdown(source, options);
+      const rendered = await renderMarkdown(source, options);
       if (renderSeq.current.get(target.id) !== seq) return null; // a newer render superseded this
+      const r = { ...rendered, svg: stampBlockSvg(rendered.svg) };
       const fileId = (await svgFileId(r.svg)) as FileId;
       if (!api.getFiles()[fileId]) {
         const asset = await resolveBlockDisplayAsset(
@@ -331,11 +332,20 @@ export function MarkdownBlocks({
 
     const check = () => {
       queued = false;
+      const files = api.getFiles();
       for (const e of api.getSceneElements()) {
         if (!isMarkdownBlock(e)) continue;
         const cd = e.customData as MarkdownBlockData & { pending?: boolean };
+        // a block whose stored picture is a PNG is a blurry proxy from before plan 0004 (A1):
+        // render it again from its Markdown source, once, as a sharp SVG
+        const file = e.fileId ? files[e.fileId] : undefined;
+        const blurry =
+          !!e.fileId &&
+          file?.mimeType === "image/png" &&
+          !isOnScreenProxy(e.fileId) &&
+          typeof cd.source === "string";
         if (
-          !cd.pending ||
+          !(cd.pending || blurry) ||
           inFlight.has(e.id) ||
           failed.has(`${e.id}:${e.version}`) ||
           pendingQueue.some((x) => x.id === e.id && x.version === e.version)

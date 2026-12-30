@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { loginAs } from "./helpers.ts";
 
-test("phase 4b: workshop timer/voting, layers panel, PPTX/drawio exports, and tokenized embed", async ({
+test("phase 4b: workshop timer/voting, layers panel, PPTX/drawio exports, and embeds off by default", async ({
   page,
   browser,
 }) => {
@@ -35,18 +35,16 @@ test("phase 4b: workshop timer/voting, layers panel, PPTX/drawio exports, and to
   expect(drawioRes.ok()).toBe(true);
   expect(await drawioRes.text()).toContain("<mxfile");
 
-  // Tokenized /embed/[token] renders read-only WITHOUT login
+  // Public embeds are OFF by default (PUBLIC_EMBEDS_ENABLED): no anonymous copy of the board
   const embRes = await page.request.post("/api/embeds", {
     headers: { origin: new URL(page.url()).origin, "content-type": "application/json" },
     data: { sceneId: boardId, label: "Public smoke embed" },
   });
-  expect(embRes.status()).toBe(201);
-  const { url: embedUrl } = (await embRes.json()) as { url: string };
+  expect(embRes.status()).toBe(403);
+  expect(((await embRes.json()) as { error?: string }).error).toContain("turned off");
   const anonCtx = await browser.newContext();
   const anonPage = await anonCtx.newPage();
-  const pageRes = await anonPage.goto(embedUrl);
-  expect(pageRes?.status()).toBe(200);
-  await expect(anonPage.getByTestId("embed-view")).toBeVisible();
-  expect(pageRes?.headers()["content-security-policy"]).toContain("frame-ancestors");
-  await anonCtx.close();
+  const pageRes = await anonPage.goto("/embed/sbe_not_a_real_token_123456");
+  expect(pageRes?.status()).toBe(404);
+  expect(pageRes?.headers()["content-security-policy"]).toBe("frame-ancestors 'self'");
 });

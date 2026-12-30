@@ -3,6 +3,7 @@ import { schema } from "@sabbora/db";
 import { canEdit, newId } from "@sabbora/shared";
 import type { NextRequest } from "next/server";
 import { sceneForUser } from "../../../../../lib/access.ts";
+import { audioMatches } from "../../../../../lib/audio-check.ts";
 import { getDb } from "../../../../../lib/db.ts";
 import {
   assertSameOrigin,
@@ -35,6 +36,8 @@ export function POST(req: NextRequest, { params }: Ctx) {
 
     const body = await readBody(req, MAX_BYTES);
     if (body.byteLength < 64) throw new HttpError(400, "empty recording");
+    if (!audioMatches(baseMime, body))
+      throw new HttpError(415, "the file is not the audio it claims");
 
     const fileId = `aud_${newId("note").slice(4)}`;
     const storageKey = keys.sceneFile(sceneId, fileId);

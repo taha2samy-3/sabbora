@@ -3,7 +3,7 @@ import { z } from "zod";
 
 export const MAX_SCENE_BYTES = 25 * 1024 * 1024;
 export const MAX_FILE_BYTES = 10 * 1024 * 1024;
-export const MAX_THUMBNAIL_BYTES = 1024 * 1024;
+export const MAX_THUMBNAIL_BYTES = 2 * 1024 * 1024; // 960 px PNG previews (plan 0004 A2)
 export const MAX_ELEMENTS = 50_000;
 
 /** Image types the editor may store. SVG is allowed but always served as a download (see files route). */

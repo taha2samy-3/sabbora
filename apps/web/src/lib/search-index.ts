@@ -395,7 +395,7 @@ export async function searchContentPageForUser(
             and(
               isNull(schema.scenes.deletedAt),
               opts?.spaceId ? eq(schema.scenes.spaceId, opts.spaceId) : undefined,
-              sql`(to_tsvector('simple', ${schema.comments.body}) @@ plainto_tsquery('simple', ${q}) OR ${schema.comments.body} ILIKE ${like})`,
+              sql`(to_tsvector('simple', ${schema.comments.body}) @@ plainto_tsquery('simple', ${q}) OR ${schema.comments.body} ILIKE ${like} OR translate(regexp_replace(${schema.comments.body}, '[\\u064B-\\u065F\\u0670\\u0640]', '', 'g'), 'أإآٱةى', 'ااااهي') ILIKE ${likeNorm})`,
               cursor ? gt(schema.comments.id, cursor) : undefined,
             ),
           )

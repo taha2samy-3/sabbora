@@ -3,7 +3,7 @@
 import { schema } from "@sabbora/db";
 import { folderChain } from "@sabbora/db/access";
 import { canEdit, newId } from "@sabbora/shared";
-import { and, count, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
@@ -12,9 +12,11 @@ import { collectionInSpace, folderRoleFor, sceneForUser } from "../../lib/access
 import { audit } from "../../lib/audit.ts";
 import { getDb } from "../../lib/db.ts";
 import { getDocTemplate } from "../../lib/doc-templates.ts";
+import { HttpError } from "../../lib/http.ts";
 import { permissionsChanged } from "../../lib/live-events.ts";
 import { clientIp } from "../../lib/request-info.ts";
 import { requireUser } from "../../lib/session.ts";
+import { deleteFolderTreeOp } from "../../lib/workspace-ops.ts";
 
 const name = z.string().trim().min(1).max(200);
 const optionalId = z
@@ -173,39 +175,27 @@ export async function renameFolder(form: FormData) {
   revalidatePath(`/spaces/${input.data.spaceId}`);
 }
 
-/** Phase 1: only empty folders can be deleted (no recursive delete / trash yet). */
+/**
+ * Delete a folder with everything inside it: its boards and folders go to Trash together and
+ * come back together on Restore (plan 0004 B1). The user stays where they were.
+ */
 export async function deleteFolder(form: FormData) {
   const { spaceId, folderId } = z
     .object({ spaceId: z.string(), folderId: z.string() })
     .parse(Object.fromEntries(form));
-  const user = await editorOf(spaceId, folderId);
-  const db = getDb();
-  const folder = await collectionInSpace(db, folderId, spaceId);
-  if (!folder) notFound();
-  const [[boards], [folders]] = await Promise.all([
-    db
-      .select({ n: count() })
-      .from(schema.scenes)
-      .where(and(eq(schema.scenes.collectionId, folderId), isNull(schema.scenes.deletedAt))),
-    db
-      .select({ n: count() })
-      .from(schema.collections)
-      .where(and(eq(schema.collections.parentId, folderId), isNull(schema.collections.deletedAt))),
-  ]);
-  if ((boards?.n ?? 0) + (folders?.n ?? 0) > 0)
-    redirect(`${back(spaceId, folderId)}&error=folder_not_empty`);
-  await db
-    .update(schema.collections)
-    .set({ deletedAt: new Date() })
-    .where(eq(schema.collections.id, folderId));
-  await audit(db, {
-    actorType: "user",
-    actorId: user.id,
-    action: "collection.deleted",
-    targetType: "collection",
-    targetId: folderId,
-  });
-  redirect(back(spaceId, folder.parentId));
+  const { user } = await requireUser();
+  let parentId: string | null = null;
+  try {
+    const res = await deleteFolderTreeOp(getDb(), { user, scope: "write" }, spaceId, folderId);
+    parentId = res.parentId;
+  } catch (e) {
+    if (e instanceof HttpError && e.status === 404) notFound();
+    if (e instanceof HttpError && e.status === 403)
+      redirect(`${back(spaceId, null)}?error=folder_forbidden`);
+    throw e;
+  }
+  revalidatePath(`/spaces/${spaceId}`);
+  redirect(back(spaceId, parentId));
 }
 
 /**

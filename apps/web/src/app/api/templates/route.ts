@@ -16,6 +16,7 @@ import {
 } from "../../../lib/http.ts";
 import { BUILTIN_TEMPLATES } from "../../../lib/mcp/templates.ts";
 import { clientIp } from "../../../lib/request-info.ts";
+import { copyFilesToTemplate } from "../../../lib/template-files.ts";
 
 const createTemplateSchema = z.object({
   sceneId: z.string().min(1).max(64),
@@ -96,6 +97,8 @@ export function POST(req: NextRequest) {
     const id = newId("template");
     const description = parsed.data.description ?? "";
     const tags = parsed.data.tags ?? [];
+    // images and Markdown pictures come along, or boards made from it show broken pictures
+    const files = await copyFilesToTemplate(db, found.scene.id, id, elements);
     await db.insert(schema.templates).values({
       id,
       spaceId: found.scene.spaceId,
@@ -103,7 +106,7 @@ export function POST(req: NextRequest) {
       name: parsed.data.name,
       description,
       tags,
-      data: { elements, appState: {} },
+      data: { elements, appState: {}, files },
       createdBy: user.id,
     });
     void audit(db, {

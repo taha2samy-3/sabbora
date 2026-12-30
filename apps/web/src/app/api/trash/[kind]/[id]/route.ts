@@ -1,13 +1,13 @@
 // Restore or permanently delete a soft-deleted board or folder.
 import { schema } from "@sabbora/db";
-import { and, count, eq, isNotNull, isNull } from "drizzle-orm";
+import { and, count, eq, inArray, isNotNull, isNull } from "drizzle-orm";
 import type { NextRequest } from "next/server";
 import { folderRoleFor } from "../../../../../lib/access.ts";
 import { audit } from "../../../../../lib/audit.ts";
 import { getDb } from "../../../../../lib/db.ts";
 import { assertSameOrigin, HttpError, handle, requireApiUser } from "../../../../../lib/http.ts";
 import { deleteObject } from "../../../../../lib/storage.ts";
-import { restoreItemOp } from "../../../../../lib/workspace-ops.ts";
+import { folderTrashBatch, restoreItemOp } from "../../../../../lib/workspace-ops.ts";
 
 type Ctx = { params: Promise<{ kind: string; id: string }> };
 
@@ -80,27 +80,68 @@ export function DELETE(req: NextRequest, { params }: Ctx) {
       if (role !== "owner" && user.instanceRole !== "admin") {
         throw new HttpError(403, "only a folder owner or admin can permanently delete it");
       }
-      const [[subBoards], [subFolders]] = await Promise.all([
-        db
-          .select({ n: count() })
-          .from(schema.scenes)
-          .where(and(eq(schema.scenes.collectionId, id), isNull(schema.scenes.deletedAt))),
-        db
-          .select({ n: count() })
-          .from(schema.collections)
-          .where(and(eq(schema.collections.parentId, id), isNull(schema.collections.deletedAt))),
-      ]);
-      if ((subBoards?.n ?? 0) > 0 || (subFolders?.n ?? 0) > 0) {
-        throw new HttpError(409, "folder still contains active items");
+      if (!folder.deletedAt) throw new HttpError(404, "folder not found in trash");
+      // the folder goes for good with everything that was deleted together with it
+      const batch = await folderTrashBatch(db, {
+        id,
+        spaceId: folder.spaceId,
+        deletedAt: folder.deletedAt,
+      });
+      const [stillActive] = await db
+        .select({ n: count() })
+        .from(schema.scenes)
+        .where(
+          and(
+            inArray(schema.scenes.collectionId, batch.folderIds),
+            isNull(schema.scenes.deletedAt),
+          ),
+        );
+      if ((stillActive?.n ?? 0) > 0) {
+        throw new HttpError(409, "folder still contains active boards; move them out first");
       }
-      await db.delete(schema.collections).where(eq(schema.collections.id, id));
+      const keys: string[] = [];
+      if (batch.sceneIds.length) {
+        const [files, thumbs] = await Promise.all([
+          db
+            .select({ storageKey: schema.sceneFiles.storageKey })
+            .from(schema.sceneFiles)
+            .where(inArray(schema.sceneFiles.sceneId, batch.sceneIds)),
+          db
+            .select({ key: schema.scenes.thumbnailKey })
+            .from(schema.scenes)
+            .where(inArray(schema.scenes.id, batch.sceneIds)),
+        ]);
+        keys.push(...files.map((f) => f.storageKey));
+        for (const t of thumbs) if (t.key) keys.push(t.key);
+      }
+      await db.transaction(async (tx) => {
+        if (batch.sceneIds.length)
+          await tx
+            .delete(schema.scenes)
+            .where(
+              and(inArray(schema.scenes.id, batch.sceneIds), isNotNull(schema.scenes.deletedAt)),
+            );
+        await tx.delete(schema.collections).where(inArray(schema.collections.id, batch.folderIds));
+        // folders deleted earlier on their own below these keep a parent that no longer exists:
+        // they move to the space root (Restore puts them there)
+        await tx
+          .update(schema.collections)
+          .set({ parentId: null })
+          .where(inArray(schema.collections.parentId, batch.folderIds));
+      });
+      await Promise.allSettled(keys.map((k) => deleteObject(k)));
       await audit(db, {
         actorType: "user",
         actorId: user.id,
         action: "collection.purged",
         targetType: "collection",
         targetId: id,
-        metadata: { name: folder.name },
+        metadata: {
+          name: folder.name,
+          folders: batch.folderIds.length,
+          boards: batch.sceneIds.length,
+          filesRemoved: keys.length,
+        },
       });
       return new Response(null, { status: 204 });
     }

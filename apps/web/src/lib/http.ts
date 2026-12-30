@@ -36,6 +36,9 @@ export function handle(fn: () => Promise<Response>): Promise<Response> {
   return fn().catch((err) => {
     if (err instanceof HttpError)
       return Response.json({ error: err.message }, { status: err.status });
+    // JSON.parse on a request body: the client sent bad JSON, not a server fault (plan 0004 E2)
+    if (err instanceof SyntaxError)
+      return Response.json({ error: "invalid JSON body" }, { status: 400 });
     console.error("[api]", err);
     return Response.json({ error: "internal error" }, { status: 500 });
   });

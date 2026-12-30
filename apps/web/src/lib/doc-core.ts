@@ -121,6 +121,29 @@ export function extractInlineTags(md: string): string[] {
 }
 
 /**
+ * Rename an inline tag in Markdown (`#from` and nested `#from/child` → `#to…`), outside code
+ * fences and headings, case-insensitively. Returns the text unchanged when nothing matched.
+ */
+export function renameInlineTag(md: string, from: string, to: string): string {
+  const esc = from.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const re = new RegExp(`(^|[\\s,(])#${esc}(?=$|[\\s,.;:!?)\\]/])`, "giu");
+  const lines = md.split("\n");
+  let fence: string | null = null;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i] as string;
+    const f = /^\s{0,3}(`{3,}|~{3,})/.exec(line);
+    if (f?.[1]) {
+      if (fence === null) fence = f[1];
+      else if (f[1][0] === fence[0] && f[1].length >= fence.length) fence = null;
+      continue;
+    }
+    if (fence !== null || /^#{1,6}\s/.test(line)) continue;
+    lines[i] = line.replace(re, (_m, pre: string) => `${pre}#${to}`);
+  }
+  return lines.join("\n");
+}
+
+/**
  * Lightweight YAML frontmatter parser (lossless subset for Obsidian Properties):
  * supports string, number, boolean, inline arrays `[a, b]`, and multiline `- item` arrays.
  */

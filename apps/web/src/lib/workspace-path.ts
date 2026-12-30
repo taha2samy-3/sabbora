@@ -77,3 +77,38 @@ export function scopeView(
   };
   return { parents, folderIn, boardIn, visibleFolders };
 }
+
+/** A folder and every folder below it (the folder first), from a parent map; cycle-safe. */
+export function subtreeOf(parents: ReadonlyMap<string, string | null>, rootId: string): string[] {
+  const children = new Map<string, string[]>();
+  for (const [id, parent] of parents) {
+    if (!parent) continue;
+    const list = children.get(parent) ?? [];
+    list.push(id);
+    children.set(parent, list);
+  }
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const stack = [rootId];
+  while (stack.length && out.length < 10_000) {
+    const id = stack.pop() as string;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+    for (const c of children.get(id) ?? []) stack.push(c);
+  }
+  return out;
+}
+
+/**
+ * Deleting a folder moves its whole tree to Trash at one instant (a batch). Trash lists only the
+ * top of each batch: an item is hidden when its parent folder was deleted at the same instant.
+ */
+export function isBatchMember(
+  parentId: string | null | undefined,
+  deletedAt: Date | null | undefined,
+  deletedFolders: ReadonlyMap<string, number>,
+): boolean {
+  if (!parentId || !deletedAt) return false;
+  return deletedFolders.get(parentId) === deletedAt.getTime();
+}

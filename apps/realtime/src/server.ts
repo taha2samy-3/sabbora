@@ -259,7 +259,12 @@ io.on("connection", (raw) => {
   });
 
   // Follow me / Spotlight: ephemeral viewport frames sent over volatile channel (drop stale frames)
+  let lastViewportAt = 0;
   s.on("viewport", (payload: unknown) => {
+    // ~30 frames a second is plenty for Follow me; drop floods from one socket (plan 0004 E3)
+    const now = Date.now();
+    if (now - lastViewportAt < 30) return;
+    lastViewportAt = now;
     const vp = viewportOf(payload);
     if (vp)
       s.volatile

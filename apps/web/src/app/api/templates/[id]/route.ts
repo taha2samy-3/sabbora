@@ -8,6 +8,7 @@ import { audit } from "../../../../lib/audit.ts";
 import { getDb } from "../../../../lib/db.ts";
 import { assertSameOrigin, HttpError, handle, requireApiUser } from "../../../../lib/http.ts";
 import { clientIp } from "../../../../lib/request-info.ts";
+import { deleteObject } from "../../../../lib/storage.ts";
 
 export function DELETE(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
   return handle(async () => {
@@ -16,7 +17,11 @@ export function DELETE(req: NextRequest, ctx: { params: Promise<{ id: string }> 
     const { id } = await ctx.params;
     const db = getDb();
     const [tpl] = await db
-      .select({ id: schema.templates.id, spaceId: schema.templates.spaceId })
+      .select({
+        id: schema.templates.id,
+        spaceId: schema.templates.spaceId,
+        data: schema.templates.data,
+      })
       .from(schema.templates)
       .where(eq(schema.templates.id, id))
       .limit(1);
@@ -28,6 +33,8 @@ export function DELETE(req: NextRequest, ctx: { params: Promise<{ id: string }> 
       if (!canEdit(role)) throw new HttpError(403, "read-only space access");
     }
     await db.delete(schema.templates).where(eq(schema.templates.id, id));
+    // its copied pictures go too (boards made from it keep their own copies)
+    await Promise.allSettled((tpl.data?.files ?? []).map((f) => deleteObject(f.storageKey)));
     void audit(db, {
       actorType: "user",
       actorId: user.id,

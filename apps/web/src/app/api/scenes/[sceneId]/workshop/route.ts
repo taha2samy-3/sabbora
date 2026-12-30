@@ -1,7 +1,7 @@
 // GET/PATCH live workshop timer & voting state for a board (Phase 4B).
 import { schema } from "@sabbora/db";
 import { canComment, canEdit, newId } from "@sabbora/shared";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import type { NextRequest } from "next/server";
 import { z } from "zod";
 import { sceneForUser } from "../../../../../lib/access.ts";
@@ -100,43 +100,66 @@ export function PATCH(req: NextRequest, { params }: Ctx) {
 
     if (cmd.action === "vote") {
       if (!canComment(access.role)) throw new HttpError(403, "view-only access");
-      const cur = await loadState(sceneId, user.id);
-      if (!cur.votingOpen) throw new HttpError(409, "voting is closed");
-      const currentCount = cur.mine[cmd.elementId] ?? 0;
-      const nextCount = currentCount + cmd.delta;
-      if (nextCount < 0) throw new HttpError(400, "no vote to remove");
-      if (cmd.delta > 0 && cur.myTotal >= cur.votesPerUser) {
-        throw new HttpError(409, `vote limit reached (${cur.votesPerUser})`);
-      }
-      if (nextCount === 0) {
-        await db
-          .delete(schema.workshopVotes)
+      // one vote change at a time per person and board, so fast clicks can't pass the limit
+      await db.transaction(async (tx) => {
+        await tx.execute(
+          sql`select pg_advisory_xact_lock(hashtext(${`workshop:${sceneId}:${user.id}`}))`,
+        );
+        const [session] = await tx
+          .select({
+            votingOpen: schema.workshopSessions.votingOpen,
+            votesPerUser: schema.workshopSessions.votesPerUser,
+          })
+          .from(schema.workshopSessions)
+          .where(eq(schema.workshopSessions.sceneId, sceneId))
+          .limit(1);
+        if (!session?.votingOpen) throw new HttpError(409, "voting is closed");
+        const mine = await tx
+          .select({ elementId: schema.workshopVotes.elementId, count: schema.workshopVotes.count })
+          .from(schema.workshopVotes)
           .where(
             and(
               eq(schema.workshopVotes.sceneId, sceneId),
-              eq(schema.workshopVotes.elementId, cmd.elementId),
               eq(schema.workshopVotes.userId, user.id),
             ),
           );
-      } else {
-        await db
-          .insert(schema.workshopVotes)
-          .values({
-            id: newId("workshopVote"),
-            sceneId,
-            elementId: cmd.elementId,
-            userId: user.id,
-            count: nextCount,
-          })
-          .onConflictDoUpdate({
-            target: [
-              schema.workshopVotes.sceneId,
-              schema.workshopVotes.elementId,
-              schema.workshopVotes.userId,
-            ],
-            set: { count: nextCount },
-          });
-      }
+        const myTotal = mine.reduce((n, v) => n + v.count, 0);
+        const currentCount = mine.find((v) => v.elementId === cmd.elementId)?.count ?? 0;
+        const nextCount = currentCount + cmd.delta;
+        if (nextCount < 0) throw new HttpError(400, "no vote to remove");
+        if (cmd.delta > 0 && myTotal + cmd.delta > session.votesPerUser) {
+          throw new HttpError(409, `vote limit reached (${session.votesPerUser})`);
+        }
+        if (nextCount === 0) {
+          await tx
+            .delete(schema.workshopVotes)
+            .where(
+              and(
+                eq(schema.workshopVotes.sceneId, sceneId),
+                eq(schema.workshopVotes.elementId, cmd.elementId),
+                eq(schema.workshopVotes.userId, user.id),
+              ),
+            );
+        } else {
+          await tx
+            .insert(schema.workshopVotes)
+            .values({
+              id: newId("workshopVote"),
+              sceneId,
+              elementId: cmd.elementId,
+              userId: user.id,
+              count: nextCount,
+            })
+            .onConflictDoUpdate({
+              target: [
+                schema.workshopVotes.sceneId,
+                schema.workshopVotes.elementId,
+                schema.workshopVotes.userId,
+              ],
+              set: { count: nextCount },
+            });
+        }
+      });
     } else {
       if (!canEdit(access.role)) throw new HttpError(403, "editors only");
       if (cmd.action === "timer") {

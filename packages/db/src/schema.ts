@@ -529,6 +529,8 @@ export const sceneSearchIndex = pgTable(
   ],
 );
 
+export type TemplateFile = { id: string; mimeType: string; size: number; storageKey: string };
+
 /** Reusable board templates and element components (P3.5). */
 export const templates = pgTable(
   "templates",
@@ -540,7 +542,12 @@ export const templates = pgTable(
     description: text("description").notNull().default(""),
     tags: jsonb("tags").$type<string[]>().notNull().default([]),
     data: jsonb("data")
-      .$type<{ elements: unknown[]; appState?: Record<string, unknown> }>()
+      .$type<{
+        elements: unknown[];
+        appState?: Record<string, unknown>;
+        /** images and Markdown pictures copied with the template (plan 0004 D3) */
+        files?: TemplateFile[];
+      }>()
       .notNull(),
     createdBy: text("created_by").references(() => users.id, { onDelete: "set null" }),
     createdAt: createdAt(),

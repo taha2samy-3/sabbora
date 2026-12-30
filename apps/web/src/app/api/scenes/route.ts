@@ -1,5 +1,5 @@
 // Fast POST /api/scenes for instant client-side board creation with immediate spinner feedback.
-import { schema } from "@sabbora/db";
+import { schema, type TemplateFile } from "@sabbora/db";
 import { canEdit, newId } from "@sabbora/shared";
 import { and, eq, isNull, or } from "drizzle-orm";
 import type { NextRequest } from "next/server";
@@ -16,6 +16,8 @@ import {
 } from "../../../lib/http.ts";
 import { BUILTIN_TEMPLATES } from "../../../lib/mcp/templates.ts";
 import { clientIp } from "../../../lib/request-info.ts";
+import { reindexScene } from "../../../lib/search-index.ts";
+import { copyTemplateFilesToScene } from "../../../lib/template-files.ts";
 
 const createSchema = z.object({
   spaceId: z.string().min(1).max(64),
@@ -41,6 +43,7 @@ export function POST(req: NextRequest) {
     if (!canEdit(role)) throw new HttpError(403, "read-only access");
 
     let elements: unknown[] = [];
+    let templateFiles: TemplateFile[] | undefined;
     let defaultTitle = "Untitled board";
     if (parsed.data.templateId) {
       const builtin = BUILTIN_TEMPLATES.find((t) => t.id === parsed.data.templateId);
@@ -64,6 +67,7 @@ export function POST(req: NextRequest) {
           .limit(1);
         if (!custom) throw new HttpError(404, "template not found");
         elements = custom.data?.elements ?? [];
+        templateFiles = custom.data?.files;
         defaultTitle = custom.name;
       }
     }
@@ -79,6 +83,8 @@ export function POST(req: NextRequest) {
       createdBy: user.id,
       updatedBy: user.id,
     });
+    if (templateFiles?.length) await copyTemplateFilesToScene(db, id, templateFiles, user.id);
+    void reindexScene(db, id).catch(() => undefined);
     // Non-blocking audit insert so creation responds immediately.
     void audit(db, {
       actorType: "user",
