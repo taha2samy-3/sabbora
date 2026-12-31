@@ -442,6 +442,24 @@ importers:
         specifier: 5.1.2
         version: 5.1.2(@types/node@24.19.5)(vite@8.4.4(@types/node@24.19.5)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.16))
 
+  packages/tools:
+    dependencies:
+      '@node-rs/argon2':
+        specifier: 2.2.2
+        version: 2.2.2
+      '@sabbora/db':
+        specifier: workspace:*
+        version: link:../db
+      '@sabbora/shared':
+        specifier: workspace:*
+        version: link:../shared
+      otpauth:
+        specifier: 9.6.0
+        version: 9.6.0
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
+
 packages:
 
   '@alloc/quick-lru@5.3.0':

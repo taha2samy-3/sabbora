@@ -32,7 +32,8 @@ Commit-by-commit details are in [CHANGELOG](CHANGELOG.md), individual tasks in [
 | #21–#23 | Tasks/Tags/Templates/Daily in the UI, task/callout/alias/extract fixes, task text opens the doc, `@`/`@@` people picker | ✅ Merged (`v0.5.0-rc.1`) |
 | `fix/review-pr8-23` | Fixes from the PR #8–#23 review ([plan 0004](plans/0004-review-pr8-23-defects.md)): public embeds opt-in, MCP token scope, back-channel logout, **sharp Markdown blocks** (no stored PNG proxies + auto repair), **delete non-empty folders** (Trash batches), draw.io ids, doc restore, template images, SMTP, locks | ✅ Merged #25 (`v0.5.0`, [ADR 0051](decisions/0051-review-fixes-pr8-23.md)) |
 | `feat/graph-forces-search-index` | Obsidian-style `/graph`: drag nodes, live force simulation, Graph settings (Filters · Groups · Display · Forces); search GIN/trigram indexes (`0014`) | ✅ Merged #26 (`v0.6.0`, [ADR 0052](decisions/0052-graph-forces-search-trigram.md)) |
-| `feat/local-graph-random-wordcount` | Draggable Local graph (shared `useForceGraph`), Open random note, doc word count, IdP groups e2e diagnostics | ⏳ PR |
+| `feat/local-graph-random-wordcount` | Draggable Local graph (shared `useForceGraph`), Open random note, doc word count, IdP groups e2e diagnostics | ✅ Merged #27 (v0.7.0 not tagged: main CI hit the IdP flake) |
+| `feat/mentions-ranking-graph-actions-infra` | Reply/edit comment notifications, relevance-ranked search, graph node menu + New linked note, slim tools image (276 MB), server SVG thumbnails, kcadm repair for the IdP flake | ⏳ PR ([ADR 0053](decisions/0053-notifications-ranking-graph-actions-thumbnails.md)) |
 
 Releases: v0.1.0, v0.2.0, v0.3.0, v0.4.0, v0.5.0-rc.1, v0.5.0, v0.6.0 (images and Helm chart on GHCR, created with `scripts/release.sh`).
 
@@ -129,13 +130,13 @@ Releases: v0.1.0, v0.2.0, v0.3.0, v0.4.0, v0.5.0-rc.1, v0.5.0, v0.6.0 (images an
 |---|---|---|
 | Auth security review | CSRF, session fixation, and rate limiting on the OIDC callback | P0.10 |
 | Version history | History tab + diff preview + restore UI done in PR #8 ([ADR 0044](decisions/0044-phase-a-ui-perf-followme.md)) | P3.3 |
-| Comment notifications | Comments are done (ADR 0043); notifying mentioned people is left | P3.4 |
+| Comment notifications | ✅ Mentions on create/reply/edit and replies to thread participants ([ADR 0053](decisions/0053-notifications-ranking-graph-actions-thumbnails.md)) | P3.4 |
 | Presentation extras | Present mode (ADR 0043) and Follow Me / Spotlight (ADR 0044, PR #8) done | P3.5 |
 | Markdown M2, Links L2, Diagrams D2 | Second part of the specs | P3.6 |
-| Worker & server-side thumbnails | `apps/worker` with BullMQ | P1.5 (deferred) |
+| Worker & server-side thumbnails | 🟨 Server SVG thumbnails after MCP/restore saves done in-process ([ADR 0053](decisions/0053-notifications-ranking-graph-actions-thumbnails.md)); a BullMQ worker is still deferred | P1.5 (deferred) |
 | Enterprise | Multiple IdPs, SCIM, admin console, retention, backup | Phase 4 |
 | Air-gapped | Internal TLS, image bundle, and offline CI test | P4.8 |
-| Shrink tools image | Currently ~960MB | [ADR 0018](decisions/0018-tools-image.md) |
+| Shrink tools image | ✅ 1.89 GB → 276 MB via `@sabbora/tools` | [ADR 0053](decisions/0053-notifications-ranking-graph-actions-thumbnails.md) |
 
 ### Open Bugs
 | ID | Issue | Status |

@@ -12,4 +12,4 @@ The `web` image (Next.js standalone) contains only the compiled server, so it do
 - `tools`: production dependencies + sources, used to run `node packages/db/src/migrate.ts` (the `migrate` service) and `node apps/web/src/cli.ts`.
 
 ## Consequences
-The `tools` image is heavy (~960MB) because it installs all `web` dependencies, including `next`. **Needs optimization:** a dedicated CLI package with minimal dependencies (Phase 1).
+The `tools` image was heavy (~960MB, later 1.89 GB) because it installed all `web` dependencies, including `next`. **Done in [ADR 0053](0053-notifications-ranking-graph-actions-thumbnails.md):** the `@sabbora/tools` package installs only what the migrator and CLI import, and the image is now 276 MB.

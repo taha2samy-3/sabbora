@@ -585,7 +585,7 @@ export const userLibraries = pgTable("user_libraries", {
 
 // ── Phase 4A: Mention notifications & user bookmarks / saved Split workspaces ──
 
-export type NotificationKind = "mention_comment" | "mention_doc" | "system";
+export type NotificationKind = "mention_comment" | "comment_reply" | "mention_doc" | "system";
 export type BookmarkKind = "board" | "doc" | "folder" | "book" | "workspace";
 
 /** In-app notifications (comment @mentions, doc @mentions, system events). */

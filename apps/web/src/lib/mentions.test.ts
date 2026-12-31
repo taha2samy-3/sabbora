@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { diffNewMentions, extractMentionUserIds } from "./mentions.ts";
+import {
+  diffNewMentions,
+  extractMentionUserIds,
+  newMentionsOnEdit,
+  replyRecipients,
+} from "./mentions.ts";
 
 const ALICE = "usr_aaaaaaaaaaaaaaaaaaaa";
 const BOB = "usr_bbbbbbbbbbbbbbbbbbbb";
@@ -16,5 +21,17 @@ describe("mentions helper", () => {
     const next = `Already told [@Alice](/u/${ALICE}) and [@Bob](/u/${BOB}).`;
     expect(diffNewMentions(prev, next)).toEqual([BOB]);
     expect(diffNewMentions(next, next)).toEqual([]);
+  });
+});
+
+describe("comment notification recipients", () => {
+  it("notifies earlier thread participants about a reply, not the replier or the mentioned", () => {
+    expect(replyRecipients(["a", "b", "c", "a", ""], ["c"], "b")).toEqual(["a"]);
+    expect(replyRecipients(["me"], [], "me")).toEqual([]);
+  });
+
+  it("notifies only mentions added by an edit", () => {
+    expect(newMentionsOnEdit(["a"], ["a", "b", "b"])).toEqual(["b"]);
+    expect(newMentionsOnEdit(["a", "b"], ["a"])).toEqual([]);
   });
 });

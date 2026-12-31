@@ -1,0 +1,14 @@
+{
+  "name": "@sabbora/tools",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Dependency manifest for the sabbora-tools image (migrations + admin CLI) — ADR 0018/0053. Keep in sync with what packages/db/src/migrate.ts and apps/web/src/cli.ts import.",
+  "dependencies": {
+    "@node-rs/argon2": "2.2.2",
+    "@sabbora/db": "workspace:*",
+    "@sabbora/shared": "workspace:*",
+    "otpauth": "9.6.0",
+    "zod": "4.6.7"
+  }
+}

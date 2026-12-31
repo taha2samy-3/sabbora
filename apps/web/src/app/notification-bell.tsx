@@ -7,7 +7,7 @@ import { cx, iconButton } from "./ui.tsx";
 
 type NotificationItem = {
   id: string;
-  kind: "mention_comment" | "mention_doc" | "system";
+  kind: "mention_comment" | "comment_reply" | "mention_doc" | "system";
   title: string;
   body: string;
   url: string;

@@ -3,7 +3,7 @@
 import { type DbLike, schema } from "@sabbora/db";
 import { batchSceneAccess } from "@sabbora/db/access";
 import { newId } from "@sabbora/shared";
-import { and, asc, desc, eq, gt, inArray, isNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import { parseBoardLink } from "./board-links.ts";
 import { extractTransclusions, normalizeSearchText } from "./doc-core.ts";
 import { getEnv } from "./env.ts";
@@ -239,6 +239,14 @@ export type SearchHit = {
   url: string;
 };
 
+/** Merge doc and comment hits by score (stable: equal scores keep their query order). */
+export function rankHits(scored: { hit: SearchHit; score: number }[]): SearchHit[] {
+  return scored
+    .map((s, i) => ({ ...s, i }))
+    .sort((a, b) => b.score - a.score || a.i - b.i)
+    .map((s) => s.hit);
+}
+
 export type SearchOptions = {
   kinds?: SearchHitKind[];
   spaceId?: string;
@@ -320,12 +328,22 @@ export async function searchContentPageForUser(
   };
 
   let truncated = false;
-  const results: SearchHit[] = [];
+  const scored: { hit: SearchHit; score: number }[] = [];
+  const content = schema.sceneSearchIndex.content;
+  // Relevance (ADR 0053): exact/title boosts + ts_rank + pg_trgm word_similarity, rounded so the
+  // keyset cursor (score, scene_id, item_key) round-trips exactly through JS.
+  const docScore = sql<string>`round((
+      (CASE WHEN lower(${content}) = lower(${q}) THEN 3 ELSE 0 END)
+    + (CASE ${schema.sceneSearchIndex.sourceKind} WHEN 'title' THEN 1.5 WHEN 'doc' THEN 0.25 ELSE 0 END)
+    + ts_rank(to_tsvector('simple', ${content}), plainto_tsquery('simple', ${q}))
+    + word_similarity(${qNorm}, sab_search_norm(${content}))
+  )::numeric, 6)`;
 
   if (wantDocs) {
+    type DocCursor = { score: string; sceneId: string; itemKey: string };
     const docPage = await paginateAccessible({
       limit,
-      fetchPage: (cursor: { sceneId: string; itemKey: string } | null, pageSize) =>
+      fetchPage: (cursor: DocCursor | null, pageSize) =>
         db
           .select({
             sceneId: schema.sceneSearchIndex.sceneId,
@@ -335,6 +353,7 @@ export async function searchContentPageForUser(
             elementId: schema.sceneSearchIndex.elementId,
             sourceKind: schema.sceneSearchIndex.sourceKind,
             content: schema.sceneSearchIndex.content,
+            score: docScore,
           })
           .from(schema.sceneSearchIndex)
           .innerJoin(schema.scenes, eq(schema.scenes.id, schema.sceneSearchIndex.sceneId))
@@ -345,40 +364,49 @@ export async function searchContentPageForUser(
               docKinds ? inArray(schema.sceneSearchIndex.sourceKind, docKinds) : undefined,
               sql`(to_tsvector('simple', ${schema.sceneSearchIndex.content}) @@ plainto_tsquery('simple', ${q}) OR ${schema.sceneSearchIndex.content} ILIKE ${like} OR sab_search_norm(${schema.sceneSearchIndex.content}) ILIKE ${likeNorm})`,
               cursor
-                ? or(
-                    gt(schema.sceneSearchIndex.sceneId, cursor.sceneId),
-                    and(
-                      eq(schema.sceneSearchIndex.sceneId, cursor.sceneId),
-                      gt(schema.sceneSearchIndex.itemKey, cursor.itemKey),
-                    ),
-                  )
+                ? sql`(${docScore} < ${cursor.score}::numeric OR (${docScore} = ${cursor.score}::numeric AND (${schema.sceneSearchIndex.sceneId}, ${schema.sceneSearchIndex.itemKey}) > (${cursor.sceneId}, ${cursor.itemKey})))`
                 : undefined,
             ),
           )
-          .orderBy(asc(schema.sceneSearchIndex.sceneId), asc(schema.sceneSearchIndex.itemKey))
+          .orderBy(
+            desc(docScore),
+            asc(schema.sceneSearchIndex.sceneId),
+            asc(schema.sceneSearchIndex.itemKey),
+          )
           .limit(pageSize),
-      cursorOf: (r) => ({ sceneId: r.sceneId, itemKey: r.itemKey }),
+      cursorOf: (r) => ({ score: String(r.score), sceneId: r.sceneId, itemKey: r.itemKey }),
       filterAccessible: filterRows,
     });
     truncated = truncated || docPage.truncated;
     for (const r of docPage.items) {
       const base = r.sceneKind === "doc" ? `/d/${r.sceneId}` : `/s/${r.sceneId}`;
-      results.push({
-        board_id: r.sceneId,
-        board_title: r.sceneTitle,
-        element_id: r.elementId,
-        kind: r.sourceKind,
-        snippet: r.content.slice(0, 240),
-        url: r.elementId && r.sceneKind !== "doc" ? `${base}?el=${r.elementId}` : base,
+      scored.push({
+        score: Number(r.score),
+        hit: {
+          board_id: r.sceneId,
+          board_title: r.sceneTitle,
+          element_id: r.elementId,
+          kind: r.sourceKind,
+          snippet: r.content.slice(0, 240),
+          url: r.elementId && r.sceneKind !== "doc" ? `${base}?el=${r.elementId}` : base,
+        },
       });
     }
   }
 
-  if (wantComments && results.length < limit) {
-    const remaining = limit - results.length;
+  // Comments are fetched with the full limit too, so a strong comment match can outrank weak
+  // doc matches; both lists are merged by score and cut to `limit` below.
+  if (wantComments) {
+    const cbody = schema.comments.body;
+    const commentScore = sql<string>`round((
+        (CASE WHEN lower(${cbody}) = lower(${q}) THEN 3 ELSE 0 END)
+      + ts_rank(to_tsvector('simple', ${cbody}), plainto_tsquery('simple', ${q}))
+      + word_similarity(${qNorm}, sab_search_norm(${cbody}))
+    )::numeric, 6)`;
+    type CommentCursor = { score: string; id: string };
     const commentPage = await paginateAccessible({
-      limit: remaining,
-      fetchPage: (cursor: string | null, pageSize) =>
+      limit,
+      fetchPage: (cursor: CommentCursor | null, pageSize) =>
         db
           .select({
             id: schema.comments.id,
@@ -387,6 +415,7 @@ export async function searchContentPageForUser(
             elementId: schema.commentThreads.elementId,
             threadId: schema.commentThreads.id,
             body: schema.comments.body,
+            score: commentScore,
           })
           .from(schema.comments)
           .innerJoin(schema.commentThreads, eq(schema.commentThreads.id, schema.comments.threadId))
@@ -396,12 +425,14 @@ export async function searchContentPageForUser(
               isNull(schema.scenes.deletedAt),
               opts?.spaceId ? eq(schema.scenes.spaceId, opts.spaceId) : undefined,
               sql`(to_tsvector('simple', ${schema.comments.body}) @@ plainto_tsquery('simple', ${q}) OR ${schema.comments.body} ILIKE ${like} OR sab_search_norm(${schema.comments.body}) ILIKE ${likeNorm})`,
-              cursor ? gt(schema.comments.id, cursor) : undefined,
+              cursor
+                ? sql`(${commentScore} < ${cursor.score}::numeric OR (${commentScore} = ${cursor.score}::numeric AND ${schema.comments.id} > ${cursor.id}))`
+                : undefined,
             ),
           )
-          .orderBy(asc(schema.comments.id))
+          .orderBy(desc(commentScore), asc(schema.comments.id))
           .limit(pageSize),
-      cursorOf: (r) => r.id,
+      cursorOf: (r) => ({ score: String(r.score), id: r.id }),
       filterAccessible: filterRows,
     });
     truncated = truncated || commentPage.truncated;
@@ -409,18 +440,22 @@ export async function searchContentPageForUser(
       const qs = new URLSearchParams();
       if (r.elementId) qs.set("el", r.elementId);
       qs.set("thread", r.threadId);
-      results.push({
-        board_id: r.sceneId,
-        board_title: r.sceneTitle,
-        element_id: r.elementId,
-        kind: "comment",
-        snippet: r.body.slice(0, 240),
-        url: `/s/${r.sceneId}?${qs.toString()}`,
+      scored.push({
+        score: Number(r.score),
+        hit: {
+          board_id: r.sceneId,
+          board_title: r.sceneTitle,
+          element_id: r.elementId,
+          kind: "comment",
+          snippet: r.body.slice(0, 240),
+          url: `/s/${r.sceneId}?${qs.toString()}`,
+        },
       });
     }
   }
 
-  return { results, truncated };
+  const results = rankHits(scored).slice(0, limit);
+  return { results, truncated: truncated || scored.length > limit };
 }
 
 /** Search across board titles, text elements, Markdown blocks, notes, and comments (Arabic + English). */

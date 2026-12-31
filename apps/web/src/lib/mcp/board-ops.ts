@@ -25,6 +25,7 @@ import { createNoteSchema, MAX_NOTES_PER_SCENE } from "../notes.ts";
 import { ALLOWED_FILE_TYPES, MAX_FILE_BYTES } from "../scene-data.ts";
 import { mergeIntoScene } from "../scene-save.ts";
 import { reindexScene } from "../search-index.ts";
+import { refreshServerThumbnail } from "../server-thumbnail.ts";
 import { getObject, keys, putObject } from "../storage.ts";
 import {
   ensureFolderPathOp,
@@ -210,6 +211,7 @@ export async function mutateBoard<R>(
   if (runResult.broadcast.length) {
     await sceneElementsChanged(sceneId, runResult.broadcast);
     void reindexScene(db, sceneId).catch(() => undefined);
+    refreshServerThumbnail(db, sceneId);
   }
   return runResult.result;
 }
@@ -226,6 +228,7 @@ export async function writeElements(db: DbLike, actor: Actor, sceneId: string, e
   );
   await sceneElementsChanged(sceneId, elements);
   void reindexScene(db, sceneId).catch(() => undefined);
+  refreshServerThumbnail(db, sceneId);
   return version;
 }
 
@@ -323,6 +326,7 @@ export async function createBoard(
   });
   const location = await getBoardLocation(db, { spaceId, collectionId: targetFolderId });
   void reindexScene(db, id).catch(() => undefined);
+  refreshServerThumbnail(db, id);
   return { id, url: boardLink(getEnv().APP_URL, id), location };
 }
 
@@ -576,14 +580,24 @@ export async function restoreVersionOp(
   });
   await sceneElementsChanged(sceneId, restored.elements);
   void reindexScene(db, sceneId).catch(() => undefined);
+  refreshServerThumbnail(db, sceneId);
   return { ok: true, restored_from: versionId, board_version: restored.version };
 }
 
-/** the board's last saved picture (made by the editor), as PNG bytes */
-export async function boardThumbnail(db: DbLike, actor: Actor, sceneId: string) {
+/**
+ * the board's last saved picture: the editor's PNG, or the server's SVG schematic (ADR 0053) when
+ * the board was last changed without a browser
+ */
+export async function boardThumbnail(
+  db: DbLike,
+  actor: Actor,
+  sceneId: string,
+): Promise<{ bytes: Uint8Array; type: "png" | "svg" } | null> {
   const access = await openBoard(db, actor, sceneId);
-  if (!access.scene.thumbnailKey) return null;
-  const obj = await getObject(access.scene.thumbnailKey);
+  const key = access.scene.thumbnailKey;
+  if (!key) return null;
+  const obj = await getObject(key);
   if (!obj) return null;
-  return new Uint8Array(await new Response(obj.body).arrayBuffer());
+  const bytes = new Uint8Array(await new Response(obj.body).arrayBuffer());
+  return { bytes, type: key.endsWith(".svg") ? "svg" : "png" };
 }

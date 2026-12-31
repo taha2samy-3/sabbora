@@ -6,7 +6,7 @@ import { folderRoleFor } from "../../../../../lib/access.ts";
 import { audit } from "../../../../../lib/audit.ts";
 import { getDb } from "../../../../../lib/db.ts";
 import { assertSameOrigin, HttpError, handle, requireApiUser } from "../../../../../lib/http.ts";
-import { deleteObject } from "../../../../../lib/storage.ts";
+import { deleteObject, keys as storageKeys } from "../../../../../lib/storage.ts";
 import { folderTrashBatch, restoreItemOp } from "../../../../../lib/workspace-ops.ts";
 
 type Ctx = { params: Promise<{ kind: string; id: string }> };
@@ -56,7 +56,8 @@ export function DELETE(req: NextRequest, { params }: Ctx) {
         .where(and(eq(schema.scenes.id, id), isNotNull(schema.scenes.deletedAt)));
       // Best-effort object cleanup in SeaweedFS
       const keys = files.map((f) => f.storageKey);
-      if (scene.thumbnailKey) keys.push(scene.thumbnailKey);
+      // the editor's PNG and the server's SVG (ADR 0053) may both exist
+      keys.push(storageKeys.thumbnail(id), storageKeys.thumbnailSvg(id));
       await Promise.allSettled(keys.map((k) => deleteObject(k)));
       await audit(db, {
         actorType: "user",
@@ -64,7 +65,7 @@ export function DELETE(req: NextRequest, { params }: Ctx) {
         action: "scene.purged",
         targetType: "scene",
         targetId: id,
-        metadata: { title: scene.title, filesRemoved: keys.length },
+        metadata: { title: scene.title, filesRemoved: files.length },
       });
       return new Response(null, { status: 204 });
     }
@@ -101,18 +102,14 @@ export function DELETE(req: NextRequest, { params }: Ctx) {
       }
       const keys: string[] = [];
       if (batch.sceneIds.length) {
-        const [files, thumbs] = await Promise.all([
-          db
-            .select({ storageKey: schema.sceneFiles.storageKey })
-            .from(schema.sceneFiles)
-            .where(inArray(schema.sceneFiles.sceneId, batch.sceneIds)),
-          db
-            .select({ key: schema.scenes.thumbnailKey })
-            .from(schema.scenes)
-            .where(inArray(schema.scenes.id, batch.sceneIds)),
-        ]);
+        const files = await db
+          .select({ storageKey: schema.sceneFiles.storageKey })
+          .from(schema.sceneFiles)
+          .where(inArray(schema.sceneFiles.sceneId, batch.sceneIds));
         keys.push(...files.map((f) => f.storageKey));
-        for (const t of thumbs) if (t.key) keys.push(t.key);
+        // the editor's PNG and the server's SVG (ADR 0053) may both exist
+        for (const sid of batch.sceneIds)
+          keys.push(storageKeys.thumbnail(sid), storageKeys.thumbnailSvg(sid));
       }
       await db.transaction(async (tx) => {
         if (batch.sceneIds.length)
@@ -140,7 +137,7 @@ export function DELETE(req: NextRequest, { params }: Ctx) {
           name: folder.name,
           folders: batch.folderIds.length,
           boards: batch.sceneIds.length,
-          filesRemoved: keys.length,
+          filesRemoved: keys.length - 2 * batch.sceneIds.length,
         },
       });
       return new Response(null, { status: 204 });

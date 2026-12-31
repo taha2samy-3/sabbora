@@ -17,6 +17,7 @@ COPY apps/realtime/package.json apps/realtime/
 COPY packages/db/package.json packages/db/
 COPY packages/rich-blocks/package.json packages/rich-blocks/
 COPY packages/shared/package.json packages/shared/
+COPY packages/tools/package.json packages/tools/
 
 FROM manifests AS build
 RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store pnpm install --frozen-lockfile
@@ -25,11 +26,25 @@ COPY packages ./packages
 COPY apps/web ./apps/web
 RUN pnpm --filter @sabbora/web build
 
-FROM manifests AS tools
+# Only what migrate.ts and cli.ts import (packages/tools/package.json), hoisted into one
+# node_modules so apps/web/src/cli.ts resolves it too. No Next.js (ADR 0018 → ADR 0053).
+FROM manifests AS tools-deps
 RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
-    pnpm install --frozen-lockfile --prod --filter "@sabbora/web..." --filter "@sabbora/db..."
-COPY packages ./packages
-COPY apps/web/src ./apps/web/src
+    pnpm install --frozen-lockfile --prod --filter "@sabbora/tools..." --config.node-linker=hoisted
+
+FROM ${NODE_IMAGE} AS tools
+WORKDIR /app
+ENV NODE_ENV=production
+COPY --from=tools-deps /app/node_modules ./node_modules
+COPY --from=tools-deps /app/package.json ./
+COPY packages/db ./packages/db
+COPY packages/shared ./packages/shared
+COPY apps/web/package.json ./apps/web/
+COPY apps/web/src/cli.ts ./apps/web/src/
+COPY apps/web/src/lib ./apps/web/src/lib
+# fail the build if an import of the migrator or the CLI cannot be resolved
+RUN node --input-type=module -e "await import('drizzle-orm/postgres-js/migrator'); await import('/app/packages/db/src/client.ts'); await import('/app/apps/web/src/lib/root.ts'); await import('/app/apps/web/src/lib/env.ts')" \
+ && find packages apps -name '*.test.ts' -delete
 USER node
 CMD ["node", "packages/db/src/migrate.ts"]
 

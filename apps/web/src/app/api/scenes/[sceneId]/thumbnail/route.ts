@@ -18,7 +18,10 @@ type Ctx = { params: Promise<{ sceneId: string }> };
 
 const PNG_MAGIC = [0x89, 0x50, 0x4e, 0x47];
 
-/** Thumbnails are rendered in the editor (ADR 0021) and uploaded as PNG. */
+/**
+ * Thumbnails are rendered in the editor (ADR 0021) and uploaded as PNG. Boards changed without a
+ * browser get a server-rendered SVG instead (ADR 0053) until the next upload replaces it.
+ */
 export function PUT(req: NextRequest, { params }: Ctx) {
   return handle(async () => {
     assertSameOrigin(req);
@@ -48,11 +51,16 @@ export function GET(_req: NextRequest, { params }: Ctx) {
     if (!access?.scene.thumbnailKey) throw new HttpError(404, "not found");
     const obj = await getObject(access.scene.thumbnailKey);
     if (!obj) throw new HttpError(404, "not found");
+    const svg = access.scene.thumbnailKey.endsWith(".svg");
     return new Response(obj.body, {
       headers: {
-        "Content-Type": "image/png",
+        "Content-Type": svg ? "image/svg+xml" : "image/png",
         "X-Content-Type-Options": "nosniff",
         "Cache-Control": "private, max-age=60",
+        // opened directly, an SVG is a document: no scripts, no fetches, only its inline styles
+        ...(svg && {
+          "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+        }),
       },
     });
   });
