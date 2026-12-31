@@ -353,6 +353,11 @@ body[data-md-block-selected="true"] .excalidraw .HintViewer::after {
 .excalidraw .layer-ui__wrapper .default-sidebar-trigger {
   display: none;
 }
+/* Excalidraw's tabs root is a flex item with min-height:auto, so a long tab (one big comment)
+   grew past the sidebar and was clipped: its own list never scrolled */
+.excalidraw .default-sidebar .sidebar-tabs-root {
+  min-height: 0;
+}
 .excalidraw .default-sidebar .sab-notes-tab {
   display: flex;
   flex-direction: column;

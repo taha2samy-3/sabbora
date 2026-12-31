@@ -2,11 +2,13 @@
 // @mentions and resolve. Used by the API routes and the MCP tools, so both follow the same rules:
 // - comment rights (commenter and up) start threads and reply;
 // - people edit and delete their own messages; editors may delete anyone's;
-// - commenters resolve threads they started, editors resolve any.
+// - commenters resolve threads they started, editors resolve any;
+// - a whole thread is deleted by an editor, or by a commenter when every message in it is theirs.
 import { type DbLike, schema } from "@sabbora/db";
 import { canComment, canEdit, newId, type Role } from "@sabbora/shared";
 import { and, asc, count, desc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
+import { canDeleteThread } from "./comment-rules.ts";
 import { HttpError } from "./http.ts";
 import { boardEvent } from "./live-events.ts";
 import { emitNotifications, newMentionsOnEdit, replyRecipients } from "./mentions.ts";
@@ -289,6 +291,25 @@ export async function updateThread(
   if (patch.x !== undefined) set.x = patch.x;
   if (patch.y !== undefined) set.y = patch.y;
   await db.update(schema.commentThreads).set(set).where(eq(schema.commentThreads.id, threadId));
+  void boardEvent(sceneId, "comments");
+}
+
+/** delete a thread with all its messages (they cascade) */
+export async function deleteThread(db: DbLike, actor: Actor, sceneId: string, threadId: string) {
+  needComment(actor);
+  await threadOf(db, sceneId, threadId);
+  const authors = await db
+    .select({ a: schema.comments.authorId })
+    .from(schema.comments)
+    .where(eq(schema.comments.threadId, threadId));
+  if (
+    !canDeleteThread(
+      { id: actor.id, editor: canEdit(actor.role) },
+      authors.map((r) => r.a),
+    )
+  )
+    throw new HttpError(403, "only editors can delete a thread with other people's replies");
+  await db.delete(schema.commentThreads).where(eq(schema.commentThreads.id, threadId));
   void boardEvent(sceneId, "comments");
 }
 
