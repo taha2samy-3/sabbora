@@ -5,7 +5,16 @@
 // resolve. Messages are plain text (no Markdown): a comment is a short conversation, notes are
 // the documents. Everything reloads live when someone else comments (realtime "board-event").
 import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
-import { Check, Eye, EyeOff, MessageCirclePlus, RotateCcw, Sparkles, X } from "lucide-react";
+import {
+  Check,
+  Eye,
+  EyeOff,
+  MessageCirclePlus,
+  RotateCcw,
+  Sparkles,
+  Trash2,
+  X,
+} from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { ThreadDto } from "../../../../lib/comments.ts";
@@ -329,6 +338,18 @@ export function CommentsPanel({
     [threads, filter],
   );
 
+  // Scroll only our list to the card. scrollIntoView also scrolled Excalidraw's sidebar, which is
+  // overflow:hidden, so its header and the tabs went off the top and could not be scrolled back.
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const revealCard = useCallback((id: string) => {
+    const list = listRef.current;
+    const card = cards.current.get(id);
+    if (!list || !card) return;
+    const top =
+      card.getBoundingClientRect().top - list.getBoundingClientRect().top + list.scrollTop;
+    list.scrollTo({ top: Math.max(0, top - 8), behavior: "smooth" });
+  }, []);
+
   const focusThread = useCallback(
     (id: string) => {
       onOpenChange(true);
@@ -336,13 +357,9 @@ export function CommentsPanel({
       const t = threads.find((x) => x.id === id);
       if (t?.resolved) setFilter("resolved");
       else setFilter((f) => (f === "resolved" ? "open" : f));
-      requestAnimationFrame(() =>
-        requestAnimationFrame(() =>
-          cards.current.get(id)?.scrollIntoView({ block: "nearest", behavior: "smooth" }),
-        ),
-      );
+      requestAnimationFrame(() => requestAnimationFrame(() => revealCard(id)));
     },
-    [onOpenChange, threads],
+    [onOpenChange, threads, revealCard],
   );
 
   /** the scene point of a thread's pin: on its element when it still exists */
@@ -509,7 +526,10 @@ export function CommentsPanel({
           {error}
         </p>
       )}
-      <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3">
+      <div
+        ref={listRef}
+        className="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain p-3"
+      >
         {shown.length === 0 && (
           <p className="px-2 py-8 text-center text-sm text-stone-500">
             {filter === "open"
@@ -527,6 +547,8 @@ export function CommentsPanel({
           const isActive = active === t.id;
           const replies = t.comments.slice(1);
           const canResolve = canComment && (canEdit || t.mine);
+          // same rule as the server: editors, or a thread with only your own messages
+          const canDelete = canComment && (canEdit || t.comments.every((c) => c.mine));
           return (
             <article
               key={t.id}
@@ -538,51 +560,79 @@ export function CommentsPanel({
               aria-current={isActive || undefined}
               className={`rounded-lg border p-2.5 transition-colors ${isActive ? "border-brand bg-brand-soft/30" : "border-stone-200 hover:border-stone-300"}`}
             >
-              <button
-                type="button"
-                className="flex w-full flex-col gap-1 text-start"
-                onClick={() => {
-                  setActive(isActive ? null : t.id);
-                  if (!isActive) {
-                    const p = pinPoint(t);
-                    const s = api.getAppState();
-                    api.updateScene({
-                      appState: {
-                        scrollX: s.width / 2 / s.zoom.value - p.x,
-                        scrollY: s.height / 2 / s.zoom.value - p.y,
-                      } as never,
-                    });
-                  }
-                }}
-              >
-                <span className="flex items-center gap-2">
-                  <Avatar name={first.author.name} />
-                  <span className="truncate text-sm font-medium">{first.author.name}</span>
-                  {first.viaAi && (
-                    <span title="Written by an AI assistant">
-                      <Sparkles className="h-3 w-3 text-brand" aria-label="AI" />
-                    </span>
-                  )}
-                  <span className="text-xs text-stone-400">· {timeAgo(first.createdAt)}</span>
-                  {t.resolved && (
-                    <span className="ms-auto rounded-full bg-emerald-50 px-1.5 text-[10px] text-emerald-700">
-                      Resolved
-                    </span>
-                  )}
-                </span>
-                {!isActive && (
-                  <>
-                    <span className="line-clamp-3">
-                      <Body text={first.body} mentions={first.mentions} />
-                    </span>
-                    {replies.length > 0 && (
-                      <span className="text-xs font-medium text-brand">
-                        {replies.length} {replies.length === 1 ? "reply" : "replies"}
+              <div className="flex items-start gap-1">
+                <button
+                  type="button"
+                  className="flex min-w-0 flex-1 flex-col gap-1 text-start"
+                  onClick={() => {
+                    setActive(isActive ? null : t.id);
+                    if (!isActive) {
+                      const p = pinPoint(t);
+                      const s = api.getAppState();
+                      api.updateScene({
+                        appState: {
+                          scrollX: s.width / 2 / s.zoom.value - p.x,
+                          scrollY: s.height / 2 / s.zoom.value - p.y,
+                        } as never,
+                      });
+                    }
+                  }}
+                >
+                  <span className="flex items-center gap-2">
+                    <Avatar name={first.author.name} />
+                    <span className="truncate text-sm font-medium">{first.author.name}</span>
+                    {first.viaAi && (
+                      <span title="Written by an AI assistant">
+                        <Sparkles className="h-3 w-3 text-brand" aria-label="AI" />
                       </span>
                     )}
-                  </>
+                    <span className="text-xs text-stone-400">· {timeAgo(first.createdAt)}</span>
+                    {t.resolved && (
+                      <span className="ms-auto rounded-full bg-emerald-50 px-1.5 text-[10px] text-emerald-700">
+                        Resolved
+                      </span>
+                    )}
+                  </span>
+                  {!isActive && (
+                    <>
+                      <span className="line-clamp-3">
+                        <Body text={first.body} mentions={first.mentions} />
+                      </span>
+                      {replies.length > 0 && (
+                        <span className="text-xs font-medium text-brand">
+                          {replies.length} {replies.length === 1 ? "reply" : "replies"}
+                        </span>
+                      )}
+                    </>
+                  )}
+                </button>
+                {isActive && canDelete && (
+                  <button
+                    type="button"
+                    data-testid="comment-thread-delete"
+                    title="Delete thread"
+                    aria-label="Delete thread"
+                    onClick={() => {
+                      const n = t.comments.length;
+                      if (
+                        !window.confirm(
+                          n > 1
+                            ? `Delete this thread and its ${n} messages?`
+                            : "Delete this comment?",
+                        )
+                      )
+                        return;
+                      void act(async () => {
+                        await call(`${base}/${t.id}`, "DELETE");
+                        setActive(null);
+                      }).catch(() => {});
+                    }}
+                    className="shrink-0 rounded p-1 text-stone-400 hover:bg-red-50 hover:text-red-700"
+                  >
+                    <Trash2 className="h-4 w-4" aria-hidden />
+                  </button>
                 )}
-              </button>
+              </div>
               {isActive && (
                 <div className="mt-1 flex flex-col gap-2">
                   {t.comments.map((c, i) => (
@@ -632,11 +682,12 @@ export function CommentsPanel({
                           <button
                             type="button"
                             className="hover:text-red-700"
-                            onClick={() =>
+                            onClick={() => {
+                              if (!window.confirm("Delete this message?")) return;
                               void act(() => call(`${base}/messages/${c.id}`, "DELETE")).catch(
                                 () => {},
-                              )
-                            }
+                              );
+                            }}
                           >
                             Delete
                           </button>
