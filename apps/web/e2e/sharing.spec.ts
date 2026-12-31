@@ -67,12 +67,33 @@ test("IdP groups: share with a directory group; local groups can contain it", as
   page,
   browser,
 }) => {
-  const carol = await as(browser, "carol"); // carol is in the IdP group "eng"
-  expect(
+  // carol is in the IdP group "eng". Keycloak occasionally issues her first ID token with no
+  // `groups` claim at all (seen on CI: stored claim `[]`); our sync then rightly mirrors "no
+  // groups". This test is about our sync, not IdP reliability, so sign in once more if so.
+  const storedClaim = () =>
     sql(
-      "select count(*) from group_members m join groups g on g.id=m.group_id join users u on u.id=m.member_id where g.external_id='eng' and u.email like 'carol%'",
-    ),
-  ).toBe("1");
+      "select coalesce(string_agg(i.groups::text, ' | '), '<no identity>') from identities i join users u on u.id=i.user_id where u.email like 'carol%'",
+    );
+  let carol = await as(browser, "carol");
+  if (storedClaim() === "[]") {
+    console.warn("IdP sent carol without a groups claim; signing in again");
+    await carol.close();
+    carol = await as(browser, "carol");
+  }
+  // Polled, and on failure reports the groups claim stored at login, so a flake (seen only on
+  // main CI) tells us whether the IdP sent no "eng" or the sync did not write it.
+  await expect
+    .poll(
+      () =>
+        sql(
+          "select count(*) from group_members m join groups g on g.id=m.group_id join users u on u.id=m.member_id where g.external_id='eng' and u.email like 'carol%'",
+        ),
+      {
+        timeout: 10_000,
+        message: `carol's IdP group "eng" membership; stored claims: ${storedClaim()}`,
+      },
+    )
+    .toBe("1");
 
   await loginAs(page, "alice");
   const sceneId = await newBoard(page);

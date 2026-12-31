@@ -17,31 +17,24 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   type ColorGroup,
-  createForceSim,
   DEFAULT_DISPLAY,
   DEFAULT_FORCES,
   type DisplaySettings,
   type ForceSettings,
-  type ForceSim,
   fitViewBox,
   type GraphEdge,
   type GraphNode,
   groupColorFor,
   labelOpacity,
-  layoutGraph,
   normalizeDisplay,
   normalizeForces,
   normalizeGroups,
-  reheatForceSim,
-  setSimRadii,
-  settleForceSim,
-  simPositions,
-  stepForceSim,
   type ViewNode,
   withTagNodes,
 } from "../../lib/graph-core.ts";
 import { Badge, button, cx, inputClass, selectClass } from "../ui.tsx";
 import { GraphSettingsPanel } from "./graph-settings.tsx";
+import { useForceGraph } from "./use-force-graph.ts";
 
 const TAG_PALETTE = [
   "#6965db",
@@ -59,7 +52,6 @@ const DISPLAY_KEY = "sabbora.graph.display";
 const GROUPS_KEY = "sabbora.graph.groups";
 const W = 960;
 const H = 600;
-const CENTER = { x: W / 2, y: H / 2 };
 
 function tagColor(tag: string): string {
   let h = 0;
@@ -110,17 +102,6 @@ export function GraphView({ spaces }: { spaces: { id: string; name: string }[] }
   const [display, setDisplay] = useState<DisplaySettings>(DEFAULT_DISPLAY);
   const [groups, setGroups] = useState<ColorGroup[]>([]);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const forcesRef = useRef(forces);
-  forcesRef.current = forces;
-  const simRef = useRef<ForceSim | null>(null);
-  const rafRef = useRef<number | null>(null);
-  const svgRef = useRef<SVGSVGElement | null>(null);
-  const dragRef = useRef<{ i: number; sx: number; sy: number; moved: boolean } | null>(null);
-  const suppressClickRef = useRef(false);
-  const [positions, setPositions] = useState<Map<string, { x: number; y: number }>>(
-    () => new Map(),
-  );
-
   useEffect(() => {
     const f = readStored(FORCES_KEY, normalizeForces);
     if (f) setForces(f);
@@ -129,28 +110,6 @@ export function GraphView({ spaces }: { spaces: { id: string; name: string }[] }
     const g = readStored(GROUPS_KEY, normalizeGroups);
     if (g) setGroups(g);
   }, []);
-
-  const kick = useCallback(() => {
-    if (rafRef.current !== null) return;
-    const loop = () => {
-      const sim = simRef.current;
-      if (!sim) {
-        rafRef.current = null;
-        return;
-      }
-      const alive = stepForceSim(sim, forcesRef.current, CENTER);
-      setPositions(simPositions(sim));
-      rafRef.current = alive ? requestAnimationFrame(loop) : null;
-    };
-    rafRef.current = requestAnimationFrame(loop);
-  }, []);
-
-  useEffect(
-    () => () => {
-      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
-    },
-    [],
-  );
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -186,54 +145,27 @@ export function GraphView({ spaces }: { spaces: { id: string; name: string }[] }
   );
   const nodeById = useMemo(() => new Map(graph.nodes.map((n) => [n.id, n])), [graph.nodes]);
 
-  const applyRadii = useCallback(
-    (sim: ForceSim) => {
-      setSimRadii(sim, (id) => {
-        const n = nodeById.get(id);
-        return n ? nodeRadius(n, forcesRef.current.nodeSize) : 8;
-      });
+  const fg = useForceGraph({
+    nodes: graph.nodes,
+    edges: graph.edges,
+    width: W,
+    height: H,
+    forces,
+    radiusOf: (id) => {
+      const n = nodeById.get(id);
+      return n ? nodeRadius(n, forces.nodeSize) : 8;
     },
-    [nodeById],
-  );
-
-  const restart = useCallback(
-    (animate: boolean) => {
-      const sim = createForceSim(
-        graph.nodes,
-        graph.edges,
-        layoutGraph(graph.nodes, graph.edges, W, H),
-        CENTER,
-      );
-      applyRadii(sim);
-      simRef.current = sim;
-      if (animate) {
-        kick();
-        return;
-      }
-      // Pre-settle synchronously so the first paint is calm (no motion until the user
-      // drags a node or changes a force).
-      settleForceSim(sim, forcesRef.current, CENTER);
-      const pos = simPositions(sim);
-      setPositions(pos);
-      setView(fitViewBox(pos.values(), W, H));
-    },
-    [graph, applyRadii, kick],
-  );
-
-  useEffect(() => {
-    restart(false);
-  }, [restart]);
+    radiusKey: forces.nodeSize,
+    onSettled: (pos) => setView(fitViewBox(pos.values(), W, H)),
+  });
+  const { positions } = fg;
 
   const updateForce = (key: keyof ForceSettings, value: number) => {
-    const next = normalizeForces({ ...forcesRef.current, [key]: value });
-    forcesRef.current = next;
+    const next = normalizeForces({ ...forces, [key]: value });
     setForces(next);
     writeStored(FORCES_KEY, next);
-    const sim = simRef.current;
-    if (!sim) return;
-    if (key === "nodeSize") applyRadii(sim);
-    reheatForceSim(sim, key === "nodeSize" ? 0.2 : 0.4);
-    kick();
+    // Node size re-heats through `radiusKey`; the other forces wake the sim here.
+    if (key !== "nodeSize") fg.reheat(0.4);
   };
 
   const updateDisplay = (patch: Partial<DisplaySettings>) => {
@@ -251,41 +183,13 @@ export function GraphView({ spaces }: { spaces: { id: string; name: string }[] }
   };
 
   const resetSettings = () => {
-    forcesRef.current = DEFAULT_FORCES;
     setForces(DEFAULT_FORCES);
     setDisplay(DEFAULT_DISPLAY);
     setGroups([]);
     writeStored(FORCES_KEY, null);
     writeStored(DISPLAY_KEY, null);
     writeStored(GROUPS_KEY, null);
-    const sim = simRef.current;
-    if (sim) {
-      applyRadii(sim);
-      reheatForceSim(sim, 0.6);
-      kick();
-    }
-  };
-
-  const toSvgPoint = (clientX: number, clientY: number) => {
-    const svg = svgRef.current;
-    const ctm = svg?.getScreenCTM();
-    if (!svg || !ctm) return null;
-    const pt = svg.createSVGPoint();
-    pt.x = clientX;
-    pt.y = clientY;
-    const p = pt.matrixTransform(ctm.inverse());
-    return { x: p.x, y: p.y };
-  };
-
-  const endDrag = () => {
-    const d = dragRef.current;
-    const sim = simRef.current;
-    dragRef.current = null;
-    if (!d || !sim) return;
-    sim.fixed[d.i] = 0;
-    sim.alphaTarget = 0;
-    suppressClickRef.current = d.moved;
-    kick();
+    fg.reheat(0.6);
   };
 
   const openNode = (n: ViewNode, newTab: boolean) => {
@@ -475,25 +379,7 @@ export function GraphView({ spaces }: { spaces: { id: string; name: string }[] }
           panRef.current = { sx: e.clientX, sy: e.clientY, vx: view.x, vy: view.y };
         }}
         onPointerMove={(e) => {
-          const d = dragRef.current;
-          const sim = simRef.current;
-          if (d && sim) {
-            if (!d.moved && Math.hypot(e.clientX - d.sx, e.clientY - d.sy) < 3) return;
-            const pt = toSvgPoint(e.clientX, e.clientY);
-            if (!pt) return;
-            if (!d.moved) {
-              d.moved = true;
-              // Capture only once a real drag starts, so a plain click still lands on the node.
-              e.currentTarget.setPointerCapture(e.pointerId);
-            }
-            sim.fixed[d.i] = 1;
-            sim.x[d.i] = pt.x;
-            sim.y[d.i] = pt.y;
-            sim.alphaTarget = 0.3;
-            reheatForceSim(sim, 0.3);
-            kick();
-            return;
-          }
+          if (fg.moveDrag(e)) return;
           const p = panRef.current;
           if (!p) return;
           const dx = (e.clientX - p.sx) / view.zoom;
@@ -502,11 +388,11 @@ export function GraphView({ spaces }: { spaces: { id: string; name: string }[] }
         }}
         onPointerUp={() => {
           panRef.current = null;
-          endDrag();
+          fg.endDrag();
         }}
         onPointerCancel={() => {
           panRef.current = null;
-          endDrag();
+          fg.endDrag();
         }}
         onPointerLeave={() => {
           panRef.current = null;
@@ -523,7 +409,7 @@ export function GraphView({ spaces }: { spaces: { id: string; name: string }[] }
           </div>
         ) : (
           <svg
-            ref={svgRef}
+            ref={fg.svgRef}
             viewBox={`${view.x} ${view.y} ${vbW} ${vbH}`}
             className="h-full w-full touch-none cursor-grab active:cursor-grabbing"
             data-testid="global-graph-svg"
@@ -616,18 +502,9 @@ export function GraphView({ spaces }: { spaces: { id: string; name: string }[] }
                   className="cursor-pointer outline-none transition-opacity active:cursor-grabbing"
                   onMouseEnter={() => setHoveredId(n.id)}
                   onMouseLeave={() => setHoveredId(null)}
-                  onPointerDown={(e) => {
-                    if (e.button !== 0) return;
-                    const i = simRef.current?.index.get(n.id);
-                    if (i === undefined) return;
-                    suppressClickRef.current = false;
-                    dragRef.current = { i, sx: e.clientX, sy: e.clientY, moved: false };
-                  }}
+                  onPointerDown={(e) => fg.startDrag(n.id, e)}
                   onClick={(e) => {
-                    if (suppressClickRef.current) {
-                      suppressClickRef.current = false;
-                      return;
-                    }
+                    if (fg.takeSuppressedClick()) return;
                     if (e.ctrlKey || e.metaKey) openNode(n, true);
                     else activateNode(n);
                   }}
@@ -677,7 +554,7 @@ export function GraphView({ spaces }: { spaces: { id: string; name: string }[] }
             onDisplay={updateDisplay}
             onGroups={updateGroups}
             onOrphansOnly={setOrphansOnly}
-            onAnimate={() => restart(true)}
+            onAnimate={() => fg.restart(true)}
             onReset={resetSettings}
             onClose={() => setSettingsOpen(false)}
           />

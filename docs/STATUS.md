@@ -31,9 +31,10 @@ Commit-by-commit details are in [CHANGELOG](CHANGELOG.md), individual tasks in [
 | #20 `feat/obsidian-tier3-callouts-slides-voice` | Obsidian Tier 3 (Doc Markdown Slides `/d/[id]/slides`, Footnotes & foldable callout normalization, SeaweedFS Voice Note recorder & inline `<audio>` player) | ✅ Merged |
 | #21–#23 | Tasks/Tags/Templates/Daily in the UI, task/callout/alias/extract fixes, task text opens the doc, `@`/`@@` people picker | ✅ Merged (`v0.5.0-rc.1`) |
 | `fix/review-pr8-23` | Fixes from the PR #8–#23 review ([plan 0004](plans/0004-review-pr8-23-defects.md)): public embeds opt-in, MCP token scope, back-channel logout, **sharp Markdown blocks** (no stored PNG proxies + auto repair), **delete non-empty folders** (Trash batches), draw.io ids, doc restore, template images, SMTP, locks | ✅ Merged #25 (`v0.5.0`, [ADR 0051](decisions/0051-review-fixes-pr8-23.md)) |
-| `feat/graph-forces-search-index` | Obsidian-style `/graph`: drag nodes, live force simulation, Graph settings (Filters · Groups · Display · Forces); search GIN/trigram indexes (`0014`) | ⏳ PR ([ADR 0052](decisions/0052-graph-forces-search-trigram.md)) |
+| `feat/graph-forces-search-index` | Obsidian-style `/graph`: drag nodes, live force simulation, Graph settings (Filters · Groups · Display · Forces); search GIN/trigram indexes (`0014`) | ✅ Merged #26 (`v0.6.0`, [ADR 0052](decisions/0052-graph-forces-search-trigram.md)) |
+| `feat/local-graph-random-wordcount` | Draggable Local graph (shared `useForceGraph`), Open random note, doc word count, IdP groups e2e diagnostics | ⏳ PR |
 
-Releases: v0.1.0, v0.2.0, v0.3.0, v0.4.0, v0.5.0-rc.1, v0.5.0 (images and Helm chart on GHCR, created with `scripts/release.sh`).
+Releases: v0.1.0, v0.2.0, v0.3.0, v0.4.0, v0.5.0-rc.1, v0.5.0, v0.6.0 (images and Helm chart on GHCR, created with `scripts/release.sh`).
 
 ## What's Done
 

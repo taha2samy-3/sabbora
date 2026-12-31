@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  countWords,
   extractHeadings,
   extractInlineTags,
   extractTransclusions,
@@ -129,5 +130,25 @@ describe("renameInlineTag", () => {
         "(#backend)",
       ].join("\n"),
     );
+  });
+});
+
+describe("countWords", () => {
+  it("counts English and Arabic words, ignoring markup", () => {
+    expect(countWords("# Title\n\nHello **world**, it's - fine.").words).toBe(5);
+    expect(countWords("مرحبًا بالعالم، هذا اختبار").words).toBe(4);
+    expect(countWords("- [ ] buy milk\n> quote here").words).toBe(4);
+  });
+
+  it("skips frontmatter, comments and link targets but keeps link text", () => {
+    const md =
+      "---\ntags: [a, b]\n---\nSee [the docs](https://example.com/x) and [[Other Note|alias]] or [[Plain]] <!-- hidden words -->";
+    // See · the · docs · and · alias · or · Plain
+    expect(countWords(md).words).toBe(7);
+  });
+
+  it("counts characters without line breaks and handles empty input", () => {
+    expect(countWords("ab\ncd")).toEqual({ words: 2, characters: 4 });
+    expect(countWords("")).toEqual({ words: 0, characters: 0 });
   });
 });

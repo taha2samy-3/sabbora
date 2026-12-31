@@ -22,7 +22,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { extractHeadings } from "../../../lib/doc-core.ts";
+import { countWords, extractHeadings } from "../../../lib/doc-core.ts";
 import { useTheme } from "../../../lib/theme.ts";
 import { BookmarkButton } from "../../bookmark-button.tsx";
 import { CommandSearch } from "../../command-search.tsx";
@@ -81,6 +81,7 @@ export function DocEditor({
   const { dark } = useTheme();
   const [title, setTitle] = useState(initialTitle);
   const [md, setMd] = useState(initialMd);
+  const counts = useMemo(() => countWords(md), [md]);
   const [properties, setProperties] = useState<Record<string, unknown>>(initialProperties);
   const [tagsDraft, setTagsDraft] = useState(
     Array.isArray(initialProperties.tags) ? initialProperties.tags.map(String).join(", ") : "",
@@ -205,6 +206,15 @@ export function DocEditor({
             </span>
           )}
         </nav>
+
+        {/* Word count (Obsidian status bar) */}
+        <span
+          className="hidden shrink-0 text-xs tabular-nums text-stone-500 lg:inline"
+          data-testid="doc-word-count"
+          title={`${counts.characters.toLocaleString()} characters`}
+        >
+          {counts.words.toLocaleString()} {counts.words === 1 ? "word" : "words"}
+        </span>
 
         {/* Save status */}
         {status !== "readonly" && (
