@@ -1,15 +1,20 @@
 "use client";
 // Dual-layer Knowledge Graph Observatory (/graph): search, tag/type colour, wheel zoom +
 // drag pan, Orphans & Tag filters, draggable nodes on a live force simulation and an
-// Obsidian-style settings panel (Filters · Groups · Display · Forces) kept in localStorage.
+// Obsidian-style settings panel (Filters · Groups · Display · Forces) kept in localStorage,
+// node actions (right-click / Shift+F10) and a local-graph focus around any node.
 import {
+  ExternalLink,
+  FilePlus2,
   FileText,
+  Filter,
   LayoutDashboard,
   Loader2,
   Maximize2,
   Network,
   Search,
   SlidersHorizontal,
+  SquareArrowOutUpRight,
   X,
 } from "lucide-react";
 import Link from "next/link";
@@ -33,6 +38,7 @@ import {
   withTagNodes,
 } from "../../lib/graph-core.ts";
 import { Badge, button, cx, inputClass, selectClass } from "../ui.tsx";
+import { GraphNodeMenu, type NodeMenuItem } from "./graph-node-menu.tsx";
 import { GraphSettingsPanel } from "./graph-settings.tsx";
 import { useForceGraph } from "./use-force-graph.ts";
 
@@ -102,6 +108,12 @@ export function GraphView({ spaces }: { spaces: { id: string; name: string }[] }
   const [display, setDisplay] = useState<DisplaySettings>(DEFAULT_DISPLAY);
   const [groups, setGroups] = useState<ColorGroup[]>([]);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // Local graph around one node (Obsidian "Open local graph"), and the node actions menu.
+  const [focus, setFocus] = useState<{ id: string; title: string } | null>(null);
+  const [focusDepth, setFocusDepth] = useState<1 | 2>(1);
+  const [menu, setMenu] = useState<{ node: ViewNode; x: number; y: number } | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const canvasRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     const f = readStored(FORCES_KEY, normalizeForces);
     if (f) setForces(f);
@@ -118,6 +130,10 @@ export function GraphView({ spaces }: { spaces: { id: string; name: string }[] }
       if (spaceId) qs.set("spaceId", spaceId);
       if (tag) qs.set("tag", tag);
       if (orphansOnly) qs.set("orphans", "1");
+      if (focus) {
+        qs.set("focus", focus.id);
+        qs.set("depth", String(focusDepth));
+      }
       const res = await fetch(`/api/graph?${qs.toString()}`, { cache: "no-store" });
       if (!res.ok) return;
       const data = (await res.json()) as {
@@ -132,7 +148,7 @@ export function GraphView({ spaces }: { spaces: { id: string; name: string }[] }
     } finally {
       setLoading(false);
     }
-  }, [spaceId, tag, orphansOnly]);
+  }, [spaceId, tag, orphansOnly, focus, focusDepth]);
 
   useEffect(() => {
     void load();
@@ -191,6 +207,72 @@ export function GraphView({ spaces }: { spaces: { id: string; name: string }[] }
     writeStored(GROUPS_KEY, null);
     fg.reheat(0.6);
   };
+
+  const openMenu = (node: ViewNode, clientX: number, clientY: number) => {
+    const box = canvasRef.current?.getBoundingClientRect();
+    if (!box) return;
+    // keep the menu inside the canvas
+    const x = Math.min(clientX - box.left, box.width - 216);
+    const y = Math.min(clientY - box.top, box.height - 180);
+    setMenu({ node, x: Math.max(8, x), y: Math.max(8, y) });
+  };
+
+  const newLinkedNote = async (n: ViewNode) => {
+    setNotice(null);
+    const res = await fetch("/api/docs", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        spaceId: n.spaceId,
+        linkTo: n.id,
+        title: `Re: ${n.title}`.slice(0, 200),
+      }),
+    });
+    if (!res.ok) {
+      setNotice(
+        res.status === 403
+          ? "You can't create notes in that space."
+          : "Couldn't create the linked note.",
+      );
+      return;
+    }
+    router.push(`/d/${((await res.json()) as { id: string }).id}`);
+  };
+
+  const menuItems = (n: ViewNode): NodeMenuItem[] =>
+    n.kind === "tag"
+      ? [
+          {
+            id: "filter",
+            label: `Show only ${n.title}`,
+            Icon: Filter,
+            run: () => setTag(n.tags[0] ?? ""),
+          },
+        ]
+      : [
+          { id: "open", label: "Open", Icon: ExternalLink, run: () => openNode(n, false) },
+          {
+            id: "tab",
+            label: "Open in new tab",
+            Icon: SquareArrowOutUpRight,
+            run: () => openNode(n, true),
+          },
+          {
+            id: "local",
+            label: "Show local graph",
+            Icon: Network,
+            run: () => {
+              setSelected(null);
+              setFocus({ id: n.id, title: n.title });
+            },
+          },
+          {
+            id: "new",
+            label: "New linked note",
+            Icon: FilePlus2,
+            run: () => void newLinkedNote(n),
+          },
+        ];
 
   const openNode = (n: ViewNode, newTab: boolean) => {
     if (n.kind === "tag" || !n.url) return;
@@ -360,6 +442,7 @@ export function GraphView({ spaces }: { spaces: { id: string; name: string }[] }
       </div>
 
       <div
+        ref={canvasRef}
         className="relative min-h-0 flex-1 overflow-hidden"
         onWheel={(e) => {
           const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
@@ -375,7 +458,12 @@ export function GraphView({ spaces }: { spaces: { id: string; name: string }[] }
         }}
         onPointerDown={(e) => {
           const t = e.target as Element;
-          if (t.closest("[role=button]") || t.closest("#graph-settings-panel")) return;
+          if (
+            t.closest("[role=button]") ||
+            t.closest("#graph-settings-panel") ||
+            t.closest("[role=menu]")
+          )
+            return;
           panRef.current = { sx: e.clientX, sy: e.clientY, vx: view.x, vy: view.y };
         }}
         onPointerMove={(e) => {
@@ -509,8 +597,16 @@ export function GraphView({ spaces }: { spaces: { id: string; name: string }[] }
                     else activateNode(n);
                   }}
                   onDoubleClick={() => openNode(n, false)}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    openMenu(n, e.clientX, e.clientY);
+                  }}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+                    if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
+                      e.preventDefault();
+                      const r = e.currentTarget.getBoundingClientRect();
+                      openMenu(n, r.left + r.width / 2, r.bottom);
+                    } else if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
                       e.preventDefault();
                       openNode(n, false);
                     } else if (e.key === "Enter" || e.key === " ") {
@@ -542,6 +638,59 @@ export function GraphView({ spaces }: { spaces: { id: string; name: string }[] }
               );
             })}
           </svg>
+        )}
+
+        {focus && (
+          <div className="absolute start-4 top-4 flex items-center gap-2 rounded-lg border border-stone-200 bg-surface px-3 py-1.5 text-xs shadow-sm">
+            <Network className="h-3.5 w-3.5 text-brand" aria-hidden />
+            <span className="text-stone-500">Local graph:</span>
+            <span dir="auto" className="max-w-48 truncate font-medium text-stone-900">
+              {focus.title}
+            </span>
+            {([1, 2] as const).map((d) => (
+              <button
+                key={d}
+                type="button"
+                aria-pressed={focusDepth === d}
+                onClick={() => setFocusDepth(d)}
+                className={cx(
+                  "rounded px-1.5 py-0.5",
+                  focusDepth === d
+                    ? "bg-brand-soft font-semibold text-brand-strong"
+                    : "text-stone-500 hover:bg-stone-100",
+                )}
+              >
+                {d} hop
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={() => setFocus(null)}
+              aria-label="Exit local graph"
+              className="rounded p-0.5 text-stone-400 hover:bg-stone-100 hover:text-stone-700"
+            >
+              <X className="h-3.5 w-3.5" aria-hidden />
+            </button>
+          </div>
+        )}
+
+        {notice && (
+          <div
+            role="alert"
+            className="absolute start-1/2 top-4 -translate-x-1/2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs text-rose-700 shadow-sm"
+          >
+            {notice}
+          </div>
+        )}
+
+        {menu && (
+          <GraphNodeMenu
+            title={menu.node.title}
+            x={menu.x}
+            y={menu.y}
+            items={menuItems(menu.node)}
+            onClose={() => setMenu(null)}
+          />
         )}
 
         {settingsOpen && (

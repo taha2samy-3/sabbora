@@ -1,6 +1,6 @@
 // Phase 2 sharing (spec 04 §6): people, groups, folders, general access, share links.
 import { type Browser, expect, type Page, test } from "@playwright/test";
-import { loginAs, sql } from "./helpers.ts";
+import { ensureKeycloakGroup, loginAs, sql } from "./helpers.ts";
 
 async function as(browser: Browser, user: string) {
   const ctx = await browser.newContext();
@@ -67,16 +67,17 @@ test("IdP groups: share with a directory group; local groups can contain it", as
   page,
   browser,
 }) => {
-  // carol is in the IdP group "eng". Keycloak occasionally issues her first ID token with no
-  // `groups` claim at all (seen on CI: stored claim `[]`); our sync then rightly mirrors "no
-  // groups". This test is about our sync, not IdP reliability, so sign in once more if so.
+  // carol is in the IdP group "eng". On CI, Keycloak sometimes issues her tokens with no `groups`
+  // claim for the whole run (stored claim `[]`, also on a second sign-in); our sync then rightly
+  // mirrors "no groups". This test is about our sync, so if that happens we ask Keycloak itself
+  // (kcadm), restore the membership if it was lost, report it, and sign in again.
   const storedClaim = () =>
     sql(
       "select coalesce(string_agg(i.groups::text, ' | '), '<no identity>') from identities i join users u on u.id=i.user_id where u.email like 'carol%'",
     );
   let carol = await as(browser, "carol");
   if (storedClaim() === "[]") {
-    console.warn("IdP sent carol without a groups claim; signing in again");
+    console.warn(`IdP sent carol without a groups claim; ${ensureKeycloakGroup("carol", "eng")}`);
     await carol.close();
     carol = await as(browser, "carol");
   }

@@ -78,5 +78,7 @@ export async function deleteObject(key: string): Promise<void> {
 export const keys = {
   sceneFile: (sceneId: string, fileId: string) => `scenes/${sceneId}/files/${fileId}`,
   thumbnail: (sceneId: string) => `scenes/${sceneId}/thumbnail.png`,
+  /** server-rendered schematic (ADR 0053), used until a browser uploads the PNG */
+  thumbnailSvg: (sceneId: string) => `scenes/${sceneId}/thumbnail.svg`,
   pdfDoc: (pdfId: string) => `pdfs/${pdfId}/document.pdf`,
 };

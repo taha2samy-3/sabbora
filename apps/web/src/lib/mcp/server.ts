@@ -1262,21 +1262,32 @@ export function buildMcpServer(actor: Actor) {
     "get_board_image",
     {
       description:
-        "A picture of the board as it was last saved from a browser (may lag behind recent changes).",
+        "A picture of the board: the PNG last saved from a browser, or an SVG schematic the server drew after changes made without one.",
       inputSchema: { board_id: z.string() },
       annotations: { readOnlyHint: true },
     },
     async ({ board_id }) =>
       run(async () => {
-        const png = await boardThumbnail(db, actor, board_id);
-        if (!png) return json({ note: "no picture yet: open the board in a browser once" });
+        const pic = await boardThumbnail(db, actor, board_id);
+        if (!pic) return json({ note: "no picture yet: open the board in a browser once" });
         const { scene } = await openBoard(db, actor, board_id);
         const space = spaceOf(boxesOf(liveElements(scene) as Record<string, unknown>[]));
+        if (pic.type === "svg") {
+          // a schematic rendered on the server after a change made without a browser
+          const svg = new TextDecoder().decode(pic.bytes);
+          return json({
+            shows:
+              "a schematic SVG of the whole board, rendered on the server after its last change",
+            board_bounds_now: space.bounds,
+            svg: svg.length > 60_000 ? `${svg.slice(0, 60_000)}…(cut)` : svg,
+            tip: "get_board(detail='cad') and inspect_layout give exact boxes; the editor's sharper picture replaces this once the board is opened in a browser",
+          });
+        }
         return {
           content: [
             {
               type: "image" as const,
-              data: Buffer.from(png).toString("base64"),
+              data: Buffer.from(pic.bytes).toString("base64"),
               mimeType: "image/png",
             },
             {

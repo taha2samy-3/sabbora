@@ -9,7 +9,7 @@ import { and, asc, count, desc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { HttpError } from "./http.ts";
 import { boardEvent } from "./live-events.ts";
-import { emitNotifications } from "./mentions.ts";
+import { emitNotifications, newMentionsOnEdit, replyRecipients } from "./mentions.ts";
 
 export const MAX_COMMENT_LENGTH = 4000;
 export const MAX_THREADS_PER_SCENE = 2000;
@@ -245,6 +245,27 @@ export async function reply(
       url: `/s/${sceneId}?thread=${threadId}`,
     }).catch(() => undefined);
   }
+  // everyone who already wrote in the thread hears about the reply (not the replier)
+  const participants = await db
+    .selectDistinct({ id: schema.comments.authorId })
+    .from(schema.comments)
+    .where(eq(schema.comments.threadId, threadId));
+  const followers = replyRecipients(
+    participants.flatMap((p) => (p.id ? [p.id] : [])),
+    mentioned,
+    actor.id,
+  );
+  if (followers.length) {
+    void emitNotifications(db, {
+      recipientIds: followers,
+      actorId: actor.id,
+      sceneId,
+      kind: "comment_reply",
+      title: "Replied in a thread you're in",
+      body: input.body,
+      url: `/s/${sceneId}?thread=${threadId}`,
+    }).catch(() => undefined);
+  }
   return id;
 }
 
@@ -291,11 +312,24 @@ export async function editComment(
   needComment(actor);
   const { c } = await commentOf(db, sceneId, commentId);
   if (c.authorId !== actor.id) throw new HttpError(403, "you can only edit your own comments");
+  const mentioned = await realPeople(db, input.mentions);
   await db
     .update(schema.comments)
-    .set({ body: input.body, mentions: await realPeople(db, input.mentions), editedAt: new Date() })
+    .set({ body: input.body, mentions: mentioned, editedAt: new Date() })
     .where(eq(schema.comments.id, commentId));
   void boardEvent(sceneId, "comments");
+  const added = newMentionsOnEdit(c.mentions ?? [], mentioned);
+  if (added.length) {
+    void emitNotifications(db, {
+      recipientIds: added,
+      actorId: actor.id,
+      sceneId,
+      kind: "mention_comment",
+      title: "Mentioned you in a comment",
+      body: input.body,
+      url: `/s/${sceneId}?thread=${c.threadId}`,
+    }).catch(() => undefined);
+  }
 }
 
 /** deleting the last message of a thread deletes the thread */

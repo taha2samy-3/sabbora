@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { extractBoardLinks, extractSearchDocs, paginateAccessible } from "./search-index.ts";
+import {
+  extractBoardLinks,
+  extractSearchDocs,
+  paginateAccessible,
+  rankHits,
+  type SearchHit,
+} from "./search-index.ts";
 import { isWithinTokenScope, splitFolderPath } from "./workspace-path.ts";
 
 describe("workspace & search helpers", () => {
@@ -91,5 +97,25 @@ describe("workspace & search helpers", () => {
     });
     expect(items).toEqual([]);
     expect(truncated).toBe(true);
+  });
+});
+
+describe("rankHits", () => {
+  const hit = (id: string): SearchHit => ({
+    board_id: id,
+    board_title: id,
+    element_id: null,
+    kind: "text",
+    snippet: "",
+    url: `/s/${id}`,
+  });
+  it("orders by score, keeping query order for ties", () => {
+    const out = rankHits([
+      { hit: hit("a"), score: 1 },
+      { hit: hit("b"), score: 3 },
+      { hit: hit("c"), score: 1 },
+      { hit: hit("d"), score: 2 },
+    ]);
+    expect(out.map((h) => h.board_id)).toEqual(["b", "d", "a", "c"]);
   });
 });

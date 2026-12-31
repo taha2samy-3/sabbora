@@ -24,13 +24,32 @@ export function diffNewMentions(prevMd: string, nextMd: string): string[] {
   return extractMentionUserIds(nextMd).filter((id) => !before.has(id));
 }
 
+/**
+ * Who gets a "replied in your thread" notification: everyone who already wrote in the thread,
+ * except the replier and people @mentioned in this reply (they get the mention instead).
+ */
+export function replyRecipients(
+  participantIds: string[],
+  mentionedIds: string[],
+  actorId: string,
+): string[] {
+  const skip = new Set([actorId, ...mentionedIds]);
+  return [...new Set(participantIds)].filter((id) => id && !skip.has(id));
+}
+
+/** Mentions added by an edit (people already mentioned were notified when it was posted). */
+export function newMentionsOnEdit(previous: string[], next: string[]): string[] {
+  const before = new Set(previous);
+  return [...new Set(next)].filter((id) => !before.has(id));
+}
+
 export async function emitNotifications(
   db: DbLike,
   input: {
     recipientIds: string[];
     actorId: string;
     sceneId?: string | null;
-    kind: "mention_comment" | "mention_doc" | "system";
+    kind: "mention_comment" | "comment_reply" | "mention_doc" | "system";
     title: string;
     body?: string;
     url: string;
